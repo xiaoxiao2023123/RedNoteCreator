@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>创作者工作台 · RedNoteCreator</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script type="module" src="/studio.js"></script>
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/">RedNoteCreator <span>创作者工作台</span></a><button id="refresh" class="secondary" type="button">刷新数据</button></header>
+  <main>
+    <div class="intro"><div><p class="eyebrow">从你的作品出发</p><h1>找到你的风格，写好下一篇。</h1><p class="muted">连接历史作品，对照同类博主，让每个创作建议都有依据。</p></div><span id="connection" class="pill">正在连接…</span></div>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <section class="panel" id="account">
+      <div class="section-heading"><div><p class="eyebrow">01 · 连接与积累</p><h2 id="account-title">连接你的小红书账号</h2></div><a href="https://www.xiaohongshu.com" target="_blank" rel="noopener noreferrer" class="text-link">打开小红书 ↗</a></div>
+      <p class="muted">在安装了插件的浏览器中登录小红书，打开自己的主页并浏览历史笔记。插件会持续补充当前页面能读取的作品；深度分析需要笔记正文或视频转写。</p>
+      <details id="setup-details" open><summary>设置账号与创作方向</summary>
+        <form id="setup-form" class="form-grid">
+          <label class="wide">个人主页链接<input id="profile-url" type="url" placeholder="https://www.xiaohongshu.com/user/profile/…" required><small>使用主页分享链接，不是个人资料中的数字“小红书号”。</small></label>
+          <label>账号名称<input id="display-name" maxlength="200" autocomplete="off" placeholder="你的博主名称"></label>
+          <label>想发展的方向<input id="goal" maxlength="2000" placeholder="例如：从资讯分享转向实操教程"></label>
+          <label class="wide">公开简介<textarea id="bio" rows="2" maxlength="5000" placeholder="可以留空，后续由主页采集补充"></textarea></label>
+          <div class="wide"><button type="submit">保存账号</button></div>
+        </form>
+      </details>
+      <div id="coverage" class="metrics" aria-label="已采集数据"></div>
+    </section>
+    <nav class="section-nav" aria-label="工作台章节"><a href="#portrait">我的定位</a><a href="#peers">同行与学习</a><a href="#audience">最新稿件受众</a><a href="#draft">下一篇稿件</a></nav>
+    <div class="columns">
+      <section class="panel" id="portrait"><p class="eyebrow">02 · 理解作品</p><h2>我的创作定位</h2><div id="profile-content" class="stack"><p class="empty">有了历史作品，这里会展示主题、表达方式和对应作品。</p></div></section>
+      <section class="panel" id="audience"><p class="eyebrow">03 · 理解反馈</p><h2>最新稿件与受众</h2><div id="audience-content" class="stack"><p class="empty">等待自己的作品与可见互动。</p></div></section>
+    </div>
+    <section class="panel" id="peers">
+      <div class="section-heading"><div><p class="eyebrow">04 · 对照与学习</p><h2>值得研究的同类博主</h2></div><button id="discover" type="button" disabled>发现同类博主</button></div>
+      <p class="muted">根据你的作品主题寻找候选，比较共同点、差异与可学习作品。采集任务由已连接的浏览器插件执行。采集按本地节奏逐项执行，默认至少间隔 1 分钟；遇到访问限制会暂停。排队期间也可以手动浏览同行主页补充内容。</p>
+      <p id="task-status" class="muted" role="status"></p>
+      <details id="task-details" class="task-details" hidden><summary>查看采集任务明细</summary><div id="task-list"></div></details>
+      <div id="peer-content" class="peer-grid"><p class="empty">先连接账号并采集自己的作品，再开始发现。</p></div>
+    </section>
+    <section class="panel" id="draft">
+      <p class="eyebrow">05 · 写好下一篇</p><h2>带着依据改稿</h2><p class="muted">放入选题、正文或视频脚本，结合已有作品与同类博主，检查定位、内容结构和受众假设。</p>
+      <div class="columns draft-columns"><form id="draft-form"><label>标题<input id="draft-title" required maxlength="500" placeholder="这次准备讲什么？"></label><label>正文 / 视频脚本<textarea id="draft-body" required rows="10" maxlength="30000" placeholder="粘贴你的草稿；本工作台不会自动发布。"></textarea></label><button type="submit">分析这篇草稿</button></form><div id="draft-result" class="stack"><p class="empty">分析结果会显示在这里。建议以已有证据为基础，不预测未发生的点赞或曝光。</p></div></div>
+    </section>
+    <details class="panel"><summary>数据补充与分析范围</summary><p class="muted">默认使用本地规则分析，不需要配置模型。主题与风格是作品层面的线索；未采集到的互动、时间和资料会保持未知。你也可以导入自己整理的作品、视频转写和可见互动数据。</p><div id="limitations"></div><form id="import-form"><label>导入 JSON 文件<input id="import-file" type="file" accept="application/json,.json" required></label><small>对象包含 profile（可选）、posts 和 interactions。正文放在 posts[].body；互动保留 note_id、actor_id、kind 及已知的 occurred_at。详情见项目 README.md 的数据导入说明。</small><button class="secondary" type="submit">导入并更新分析</button></form></details>
+    <footer>作品是证据，画像是可修正的理解。每次发布与反馈，都会让判断更具体。</footer>
+  </main>
+</body>
+</html>

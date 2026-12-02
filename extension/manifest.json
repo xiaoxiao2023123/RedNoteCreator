@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "RedNoteCreator · 小红书创作助手",
+  "description": "分析自己的作品、发现同类博主，并根据可见互动辅助创作。需启动独立本地服务。",
+  "version": "0.1.0",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://www.xiaohongshu.com/*", "https://xiaohongshu.com/*", "http://127.0.0.1/*"],
+  "background": {"service_worker": "dist/background.js", "type": "module"},
+  "action": {"default_popup": "popup/popup.html"},
+  "content_scripts": [
+    {"matches": ["https://www.xiaohongshu.com/*", "https://xiaohongshu.com/*"], "js": ["dist/main.js"], "run_at": "document_start", "world": "MAIN"},
+    {"matches": ["https://www.xiaohongshu.com/*", "https://xiaohongshu.com/*"], "js": ["dist/content.js"], "run_at": "document_idle"}
+  ]
+}

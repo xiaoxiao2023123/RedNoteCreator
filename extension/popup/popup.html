@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RedNoteCreator</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <header><p class="eyebrow">小红书创作者助手</p><h1>RedNoteCreator</h1><p>理解作品，找到同类，写好下一篇。</p></header>
+  <section class="status-card" aria-label="连接状态">
+    <div class="status-line"><span id="status-dot" class="dot"></span><strong id="status">正在检查本地服务…</strong><button id="refresh" class="text-button" type="button">刷新</button></div>
+    <p id="task-status">正在读取采集状态。</p>
+    <p id="poll-status"></p>
+    <p id="background-error" role="status" hidden></p>
+    <p id="notice" role="status" aria-live="polite" hidden></p>
+  </section>
+  <div class="actions"><button id="open-workspace" type="button">打开创作者工作台 ↗</button><button id="open-xhs" class="secondary" type="button">打开小红书</button><button id="sync" class="text-button" type="button">检查采集任务</button></div>
+  <p class="hint">在小红书打开自己的主页和历史笔记，扩展会补充页面上可读取的作品。工作台会展示定位、同行比较、发稿建议与可见互动分析。</p>
+  <details><summary>本地服务地址</summary><form id="backend-form"><label for="backend-url">后端地址</label><input id="backend-url" type="url" value="http://127.0.0.1:18421" required spellcheck="false"><small>仅支持本机 http://127.0.0.1:端口，默认 18421。</small><button class="secondary" type="submit">保存地址</button></form></details>
+  <footer>数据保存在你的电脑上。</footer>
+</body>
+</html>
