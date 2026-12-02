@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
+from rednote_creator.activity import peer_activity
 from rednote_creator.analysis import (
     TOPICS,
     audience,
@@ -114,3 +117,44 @@ def test_topic_backed_peer_precedes_higher_scoring_single_title_match() -> None:
     assert result[1]["similarity"] > result[0]["similarity"]
     assert result[0]["shared_topics"] == ["AI与智能体"]
     assert result[1]["match_basis"] == "weak_title_overlap"
+
+
+def test_activity_window_uses_only_real_aware_publication_times() -> None:
+    now = datetime(2025, 2, 1, tzinfo=UTC)
+    for value in (now, now - timedelta(days=30)):
+        result = peer_activity([{"published_at": value.isoformat()}], now=now)
+        assert result["activity"] == "active"
+        assert result["recent_post_count"] == 1
+        assert result["last_published_at"] == value.isoformat()
+    for value in (None, "invalid", "2025-01-31T00:00:00", "2025-02-02T00:00:00Z"):
+        result = peer_activity([{"published_at": value, "collected_at": now.isoformat()}], now=now)
+        assert result["activity"] == "unknown"
+        assert result["last_published_at"] is None
+    result = peer_activity(
+        [{"published_at": (now - timedelta(days=30, seconds=1)).isoformat()}], now=now,
+    )
+    assert result["activity"] == "no_recent_evidence"
+    assert "不代表账号" in result["activity_note"]
+
+
+def test_peer_comparison_exposes_activity_and_does_not_hide_unknown_dates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rednote_creator import activity
+
+    monkeypatch.setattr(activity, "current_time", lambda: datetime(2025, 2, 1, tzinfo=UTC))
+    result = compare_peers(
+        profile([{"note_id": "own", "title": "AI检索"}]),
+        {
+            "unknown": [{"note_id": "unknown", "title": "AI检索"}],
+            "recent": [{"note_id": "recent", "title": "AI检索",
+                        "published_at": "2025-01-31T08:00:00+08:00"}],
+            "old": [{"note_id": "old", "title": "AI检索",
+                     "published_at": "2024-01-01T00:00:00Z"}],
+        }, {},
+    )
+    assert result[0]["creator_id"] == "recent"
+    assert result[0]["last_published_at"] == "2025-01-31T00:00:00+00:00"
+    assert {peer["creator_id"]: peer["activity"] for peer in result} == {
+        "recent": "active", "unknown": "unknown", "old": "no_recent_evidence",
+    }

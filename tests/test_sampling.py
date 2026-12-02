@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
+from rednote_creator import activity
 from rednote_creator.sampling import sample_posts
+
+
+@pytest.fixture(autouse=True)
+def fixed_activity_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(activity, "current_time", lambda: datetime(2025, 1, 15, tzinfo=UTC))
 
 
 def note(
@@ -100,8 +107,8 @@ def test_unknown_dates_stay_unknown_and_order_is_deterministic() -> None:
 def test_body_enrichment_changes_neither_selection_nor_source_ids() -> None:
     own = [note("own", "AI工具评测", "2025-01-01T00:00:00Z")]
     peers = {
-        "peer": [note("peer", "AI检索方法", None, "peer")],
-        "other": [note("other", "陶艺烧制温度", None, "other")],
+        "peer": [note("peer", "AI检索方法", "2025-01-01T00:00:00Z", "peer")],
+        "other": [note("other", "陶艺烧制温度", "2025-01-01T00:00:00Z", "other")],
     }
     first = sample_posts(None, own, peers, {})
     changed_own = [{**post, "body": "新增正文讲陶艺烧制温度", "detail_read": True} for post in own]
@@ -139,7 +146,7 @@ def test_returns_independent_full_copies_with_creator_names() -> None:
 
 def test_weak_peer_is_available_when_no_topic_candidate_exists() -> None:
     own = [note("own", "古琴弦外之音", None)]
-    peers = {"peer": [note("peer", "古琴演奏示范", None, "peer")]}
+    peers = {"peer": [note("peer", "古琴演奏示范", "2025-01-01T00:00:00Z", "peer")]}
     result = sample_posts(None, own, peers, {"peer": {"display_name": "示例同行"}})
     assert result[1]["role"] == "peer"
     assert result[1]["creator_name"] == "示例同行"
@@ -149,3 +156,23 @@ def test_empty_and_invalid_strategy() -> None:
     assert sample_posts(None, [], {}, {}) == []
     with pytest.raises(ValueError, match="strategy"):
         sample_posts(None, [], {}, {}, "unsupported")
+
+
+@pytest.mark.parametrize("strategy", ["recent", "representative"])
+def test_only_recently_dated_peers_enter_samples_and_recent_works_take_priority(
+    strategy: str,
+) -> None:
+    own = [note("own", "AI检索评估", None)]
+    peers = {
+        "active": [
+            note("old", "AI与登山装备跨界", "2024-01-01T00:00:00Z", "active"),
+            note("new", "AI检索流程", "2025-01-14T00:00:00Z", "active"),
+            note("recent", "AI图片识别", "2025-01-12T00:00:00Z", "active"),
+        ],
+        "unknown": [note("undated", "AI检索评估", None, "unknown")],
+        "stale": [note("stale", "AI检索评估", "2024-01-01T00:00:00Z", "stale")],
+        "future": [note("future", "AI检索评估", "2025-01-16T00:00:00Z", "future")],
+    }
+    selected = sample_posts(None, own, peers, {}, strategy)
+    assert [post["note_id"] for post in selected] == ["own", "new", "recent"]
+    assert {post["creator_id"] for post in selected[1:]} == {"active"}

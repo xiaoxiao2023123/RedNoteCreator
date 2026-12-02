@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from rednote_creator.api import create_router
+from rednote_creator.automation import AutomaticResearch
 from rednote_creator.cli import default_data_dir
 from rednote_creator.database import Database
 from rednote_creator.llm import SettingsStore
@@ -62,17 +63,21 @@ def create_app(data_dir: str | Path | None = None, *, task_interval_seconds: int
     service = CreatorService(database)
     service.queue.interval_seconds = max(0, task_interval_seconds)
     research = ResearchService(service, SettingsStore(directory / "model.json"))
+    automatic = AutomaticResearch(research)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        automatic.start()
         yield
+        automatic.close()
         research.close()
         database.close()
 
-    app = FastAPI(title="RedNoteCreator", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="RedNoteCreator", version="0.3.0", lifespan=lifespan)
     app.state.database = database
     app.state.creator_service = service
     app.state.research_service = research
+    app.state.automatic_research = automatic
     collector_status: dict[str, Any] = {"last_seen_at": None, "supports_detail": False}
 
     @app.exception_handler(RequestValidationError)
@@ -130,10 +135,10 @@ def create_app(data_dir: str | Path | None = None, *, task_interval_seconds: int
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"name": "RedNoteCreator", "version": "0.2.0", "status": "ok",
+        return {"name": "RedNoteCreator", "version": "0.3.0", "status": "ok",
                 "collector": dict(collector_status)}
 
-    app.include_router(create_router(service, research))
+    app.include_router(create_router(service, research, automatic))
 
     @app.get("/api/tasks/next")
     def next_task(capabilities: str = "") -> Response:

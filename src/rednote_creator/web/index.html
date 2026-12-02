@@ -27,30 +27,31 @@
       </details>
       <div id="coverage" class="metrics" aria-label="已采集数据"></div>
     </section>
-    <nav class="section-nav" aria-label="工作台章节"><a href="#research">深度报告</a><a href="#portrait">规则初筛</a><a href="#peers">同行候选</a><a href="#audience">互动记录</a><a href="#draft">草稿初筛</a></nav>
+    <nav class="section-nav" aria-label="工作台章节"><a href="#research">模型分析与报告</a><a href="#data-debug">资料与调试</a></nav>
     <section class="panel" id="research">
       <p class="eyebrow">读作品，再给具体建议</p><h2>深度创作报告</h2>
       <p class="muted">模型阅读自己与同行的代表作品正文，逐篇分析定位、结构、差异，并给出本次重点稿件的修改方案。标题线索和正文覆盖会分开展示。</p>
-      <details id="model-settings" open><summary>模型服务与设置</summary>
+      <details id="model-settings" open><summary id="model-settings-summary">配置模型，自动完成首轮分析</summary>
         <form id="model-form" class="form-grid">
           <label>模型服务<select id="model-provider"><option value="deepseek">DeepSeek</option><option value="openai_compatible">OpenAI 兼容服务</option><option value="ollama">本地 Ollama</option></select></label>
-          <label>模型名称<input id="model-name" required list="available-models" autocomplete="off"><datalist id="available-models"></datalist></label>
-          <label class="wide">服务地址<input id="model-base" type="url" required spellcheck="false"></label>
-          <label class="wide">API Key<input id="model-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="输入 API Key"><small id="model-key-hint">密钥仅提交给本机后端保存，不在页面回显。</small></label>
-          <div class="wide button-row"><button type="submit">保存模型设置</button><button id="model-test" class="secondary" type="button">保存并测试连接</button></div>
+          <label>模型<select id="model-name" required><option value="deepseek-flash">DeepSeek-V4.1-Flash</option></select></label>
+          <label id="model-base-field" class="wide" hidden>自定义服务地址<input id="model-base" type="url" required spellcheck="false" value="https://api.deepseek.com"></label>
+          <label class="wide">API Key<input id="model-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="输入 API Key"><small id="model-key-hint">新用户请填写 API Key；密钥仅在本机保存，不在页面回显。</small></label>
+          <p class="wide muted">保存后会自动补齐少量样本，并用所选模型完成首轮分析。作品标题、正文、作者信息与创作方向会发送给该服务，可能产生模型用量费用。失败后由你手动重试。</p><div class="wide button-row"><button id="model-save" type="submit">保存并开始分析</button><button id="model-catalog" class="secondary" type="button">刷新模型列表</button><button id="model-test" class="secondary" type="button">测试已保存的连接</button></div>
         </form>
         <p id="model-status" class="muted" role="status">正在读取模型设置…</p>
       </details>
-      <div class="group"><h3>本次少量样本</h3><label>取样方式<select id="research-strategy"><option value="representative">代表性抽样</option><option value="recent">最近发稿</option></select></label><p class="muted">默认选自己的 3 篇与 2 位同行各 2 篇，最多 7 篇；按标题近似去重选样，模型分析取得的正文。样本只提供初步理解，不代表全部历史。切换取样只更新预览，不自动补读或调用模型。</p><p id="research-coverage" class="muted">正在检查正文覆盖…</p>
+      <p id="automation-status" class="automation-status" role="status" aria-live="polite">正在读取自动分析进度…</p><details id="sample-controls" class="group"><summary>本次样本与补读进度</summary><h3>少量正文样本</h3><label>取样方式<select id="research-strategy"><option value="representative">代表性抽样</option><option value="recent">最近发稿</option></select></label><p class="muted">默认选自己的 3 篇与 2 位同行各 2 篇，最多 7 篇；按标题近似去重选样，模型分析取得的正文。样本只提供初步理解，不代表全部历史。重新选样不会再次调用模型；需要更新报告时可手动重新分析。</p><p id="research-coverage" class="muted">正在检查正文覆盖…</p>
         <p class="muted">每篇正文最多使用前 5000 字符；“已有正文”不代表已阅读图片、视频画面或声音。未取得的内容会列为证据缺口。</p>
         <details id="research-sample"><summary>查看将用于分析的作品与正文状态</summary><div id="research-sample-list"></div></details>
-        <p class="muted">补读期间样本固定，刷新只更新正文和任务状态。发布新作品后，可以点击“重新选样”；重新选样或切换策略都不会自动补读或调用模型。</p>
+        <p class="muted">补读期间样本固定，刷新只更新正文和任务状态。发布新作品后，可以点击“重新选样”；重新选样或切换策略不会重新调用模型。</p>
         <div class="button-row"><button id="research-prepare" class="secondary" type="button">补读代表作品</button><button id="research-resample" class="secondary" type="button">重新选样</button><button id="research-refresh" class="secondary" type="button">刷新状态</button></div>
-        <p id="research-ready" class="muted"></p>
-      </div>
-      <div class="research-consent"><p id="research-disclosure">生成报告时，会将上方所选作品的标题与正文发送至你保存的模型服务。远程服务可能按用量收费；本地 Ollama 在你配置的地址处理。不会自动调用模型。</p><button id="research-run" type="button" disabled>发送所选正文并生成报告</button></div>
-      <p id="research-status" role="status" aria-live="polite"></p><div id="research-report" class="stack"><p class="empty">尚未生成深度报告。先保存模型设置并补齐代表作品正文，再点击生成。</p></div>
+        <p class="muted">同行默认仅选有已知发布时间、且近 30 天发布过作品的账号；日期未知不视为活跃。</p><p id="research-ready" class="muted"></p>
+      </details>
+      <div class="research-consent"><p id="research-disclosure">保存配置后，后台会安排首轮分析；查看或刷新页面不会反复调用模型。</p><button id="research-run" type="button" disabled>重新分析</button></div>
+      <p id="research-status" role="status" aria-live="polite"></p><div id="research-report" class="stack"><p class="empty">保存模型配置后，后台会完成首轮分析。结果会自动显示在这里。</p></div>
     </section>
+    <details id="data-debug" class="panel"><summary>资料与调试：采集记录、同行候选与规则初筛</summary><p class="muted">以下为采集明细和本地规则提示，不是模型对账号的判断。内容定位、同行比较与改稿结论请以上方正文报告为准。</p>
     <div class="columns">
       <section class="panel" id="portrait"><p class="eyebrow">规则初筛 · 非模型报告</p><h2>主题与表达线索</h2><div id="profile-content" class="stack"><p class="empty">有了历史作品，这里会展示主题、表达方式和对应作品。</p></div></section>
       <section class="panel" id="audience"><p class="eyebrow">03 · 理解反馈</p><h2>最新稿件与受众</h2><div id="audience-content" class="stack"><p class="empty">等待自己的作品与可见互动。</p></div></section>
@@ -66,7 +67,8 @@
       <p class="eyebrow">规则初筛 · 非模型改稿</p><h2>草稿基础检查</h2><p class="muted">根据文本规则检查标题、结构和主题线索。具体逐篇解读与最近稿件改写请使用上方深度报告。</p>
       <div class="columns draft-columns"><form id="draft-form"><label>标题<input id="draft-title" required maxlength="500" placeholder="这次准备讲什么？"></label><label>正文 / 视频脚本<textarea id="draft-body" required rows="10" maxlength="30000" placeholder="粘贴你的草稿；本工作台不会自动发布。"></textarea></label><button type="submit">分析这篇草稿</button></form><div id="draft-result" class="stack"><p class="empty">分析结果会显示在这里。建议以已有证据为基础，不预测未发生的点赞或曝光。</p></div></div>
     </section>
-    <details class="panel"><summary>数据补充与分析范围</summary><p class="muted">规则初筛使用本地文本规则；深度报告由你选择的模型服务生成，只有点击生成才调用。未采集到的互动、时间和资料会保持未知。你也可以导入自己整理的作品、视频转写和可见互动数据。</p><div id="limitations"></div><form id="import-form"><label>导入 JSON 文件<input id="import-file" type="file" accept="application/json,.json" required></label><small>对象包含 profile（可选）、posts 和 interactions。正文放在 posts[].body；互动保留 note_id、actor_id、kind 及已知的 occurred_at。详情见项目 README.md 的数据导入说明。</small><button class="secondary" type="submit">导入并更新分析</button></form></details>
+    </details>
+    <details class="panel"><summary>数据补充与分析范围</summary><p class="muted">规则初筛使用本地文本规则；深度报告由你选择的模型服务生成；保存配置后自动进行首轮，失败后需手动重试。未采集到的互动、时间和资料会保持未知。你也可以导入自己整理的作品、视频转写和可见互动数据。</p><div id="limitations"></div><form id="import-form"><label>导入 JSON 文件<input id="import-file" type="file" accept="application/json,.json" required></label><small>对象包含 profile（可选）、posts 和 interactions。正文放在 posts[].body；互动保留 note_id、actor_id、kind 及已知的 occurred_at。详情见项目 README.md 的数据导入说明。</small><button class="secondary" type="submit">导入并更新分析</button></form></details>
     <footer>作品是证据，画像是可修正的理解。每次发布与反馈，都会让判断更具体。</footer>
   </main>
 </body>

@@ -26,6 +26,7 @@ function chromeStub(data: Record<string, unknown>) {
     alarms: { create(name: string, options: { when?: number; periodInMinutes?: number }) { alarms.push({ name, ...options }); }, onAlarm: { addListener(fn: (...args: any[]) => any) { listeners.alarm = fn; } } },
     runtime: {
       getURL(path: string) { return 'chrome-extension://test/' + path; },
+      getManifest() { return { version: '0.3.0' }; },
       onInstalled: { addListener() {} }, onStartup: { addListener() {} },
       onMessage: { addListener(fn: (...args: any[]) => any) { listeners.message = fn; } },
     },
@@ -113,6 +114,9 @@ test('task completion schedules the exact server wait and exposes it to the popu
     assert.equal(status.next_poll_at, alarm.when);
     assert.equal(status.waiting_reason, 'server_wait');
     assert.ok(status.last_poll_at >= before);
+    assert.equal(status.extension_version, '0.3.0');
+    assert.deepEqual(status.capabilities, ['detail']);
+    assert.equal(status.collector, null, 'an older health response is not a capability match');
     stub.listeners.alarm!({ name: 'rednote-creator-poll' });
     await until(() => stub.alarms.length === 2);
     assert.equal(claims, 2, 'an early alarm does not bypass the server wait');
@@ -150,5 +154,50 @@ test('background dispatches detail jobs with their token and durably returns det
     assert.equal(receipt.notes[0].body, '');
     assert.deepEqual(stub.removed, [8]);
     assert.deepEqual(data.pending_results, []);
+  } finally { globalThis.chrome = oldChrome; globalThis.fetch = oldFetch; }
+});
+
+test('status reports the running manifest and the observed server capability without inventing it', async () => {
+  const stub = chromeStub({});
+  const oldChrome = globalThis.chrome; const oldFetch = globalThis.fetch;
+  stub.chrome.runtime.getManifest = () => ({ version: '9.8.7' });
+  globalThis.chrome = stub.chrome as unknown as typeof chrome;
+  let health: Record<string, unknown> = {};
+  let offline = false;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal((init?.headers as Record<string, string>)['X-RedNoteCreator'], '1');
+    if (url.pathname === '/api/health') {
+      if (offline) throw new Error('synthetic service offline');
+      return Response.json(health);
+    }
+    assert.equal(url.searchParams.get('capabilities'), 'detail');
+    return new Response(null, { status: 204, headers: { 'Retry-After': '60' } });
+  };
+  const status = () => new Promise<any>(resolve => {
+    stub.listeners.message!({ type: 'GET_STATUS' }, { url: 'chrome-extension://test/popup/popup.html' }, resolve);
+  });
+  try {
+    await import('../src/background.ts?diagnostics');
+    await until(() => stub.alarms.length === 1);
+    const legacy = await status();
+    assert.equal(legacy.extension_version, '9.8.7', 'read the actual worker manifest, not a UI constant');
+    assert.deepEqual(legacy.capabilities, ['detail']);
+    assert.equal(legacy.collector, null);
+
+    for (const supportsDetail of [true, false]) {
+      const collector = { last_seen_at: '2025-01-01T00:00:00Z', supports_detail: supportsDetail };
+      health = { name: 'RedNoteCreator', collector };
+      const current = await status();
+      assert.equal(current.connected, true);
+      assert.deepEqual(current.collector, collector);
+    }
+    offline = true;
+    const unavailable = await status();
+    assert.equal(unavailable.connected, false);
+    assert.equal(unavailable.collector, null, 'never reuse a stale server declaration after failure');
+    assert.match(unavailable.error, /synthetic service offline/);
+    assert.equal(unavailable.extension_version, '9.8.7');
+    assert.deepEqual(unavailable.capabilities, ['detail']);
   } finally { globalThis.chrome = oldChrome; globalThis.fetch = oldFetch; }
 });

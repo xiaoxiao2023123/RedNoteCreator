@@ -154,3 +154,18 @@ footer {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.diagnostics {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #e6ece5;
+  color: #65766e;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+#collector-compatibility {
+  white-space: pre-line;
+  color: #8c532e;
+}
+#collector-compatibility[data-matches="true"] {
+  color: #286a4a;
+}

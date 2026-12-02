@@ -13,6 +13,8 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from rednote_creator.activity import peer_activity
+
 TOPICS = {
     "AI与智能体": (
         "ai",
@@ -330,6 +332,7 @@ def compare_peers(
                     {p["note_id"]: evidence(p) for p in matching[:3] + style_examples}.values()
                 ),
                 "post_count": len(posts),
+                **peer_activity(posts),
             }
         )
     # Scores from topic overlap and lexical fallback are not comparable evidence.
@@ -338,6 +341,7 @@ def compare_peers(
     return sorted(
         results,
         key=lambda item: (
+            item["activity"] != "active",
             item["match_basis"] == "weak_title_overlap",
             -item["similarity"],
             item["creator_id"],

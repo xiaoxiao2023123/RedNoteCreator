@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -21,6 +22,10 @@ PROVIDERS = [
     {"id": "ollama", "label": "本机 Ollama", "base_url": "http://127.0.0.1:11434/v1",
      "model": "qwen3:8b"},
 ]
+DEEPSEEK_MODELS = [
+    {"id": "deepseek-flash", "name": "DeepSeek-V4.1-Flash"},
+    {"id": "deepseek-v4-pro", "name": "DeepSeek-V4-Pro"},
+]
 
 
 class ModelSettings(BaseModel):
@@ -29,6 +34,11 @@ class ModelSettings(BaseModel):
     base_url: str = Field(default="https://api.deepseek.com", max_length=500)
     model: str = Field(default="deepseek-flash", min_length=1, max_length=150)
     api_key: SecretStr = Field(default_factory=lambda: SecretStr(""), max_length=1000)
+    auto_analyze: bool = True
+
+    def configuration_key(self) -> str:
+        identity = [self.provider, self.base_url, self.model]
+        return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
     @model_validator(mode="after")
     def destination(self) -> ModelSettings:
@@ -55,6 +65,7 @@ class ModelSettings(BaseModel):
             "has_api_key": bool(self.api_key.get_secret_value()),
             "configured": self.provider == "ollama" or bool(self.api_key.get_secret_value()),
             "providers": PROVIDERS,
+            "models_catalog": DEEPSEEK_MODELS if self.provider == "deepseek" else [],
         }
 
 
@@ -62,6 +73,34 @@ class SettingsStore:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._lock = threading.RLock()
+        self._catalogs: dict[tuple[str, str], list[dict[str, str]]] = {}
+
+    def public(self) -> dict[str, Any]:
+        settings = self.read()
+        result = settings.public()
+        result["models_catalog"] = self._catalogs.get(
+            (settings.provider, settings.base_url), result["models_catalog"],
+        )
+        return result
+
+    def resolve(self, requested: ModelSettings) -> ModelSettings:
+        """Resolve a blank key without saving or sending a generation request."""
+        try:
+            previous = self.read()
+        except ValueError:
+            previous = ModelSettings()
+        settings = requested.model_copy(deep=True)
+        if (not settings.api_key.get_secret_value() and settings.provider == previous.provider
+                and settings.base_url == previous.base_url):
+            settings.api_key = previous.api_key
+        return settings
+
+    def catalog(self, requested: ModelSettings) -> dict[str, Any]:
+        settings = self.resolve(requested)
+        result = ModelClient(settings).catalog()
+        self._catalogs[(settings.provider, settings.base_url)] = result["models"]
+        return {**result, "key_status": "validated" if settings.api_key.get_secret_value()
+                else "not_required"}
 
     def read(self) -> ModelSettings:
         with self._lock:
@@ -74,17 +113,7 @@ class SettingsStore:
 
     def save(self, requested: ModelSettings) -> dict[str, Any]:
         with self._lock:
-            try:
-                previous = self.read()
-            except ValueError:
-                # A fresh complete configuration can repair a damaged local file.
-                previous = ModelSettings()
-            settings = requested.model_copy(deep=True)
-            # Never carry a credential over to another service or endpoint.
-            if (not settings.api_key.get_secret_value()
-                    and settings.provider == previous.provider
-                    and settings.base_url == previous.base_url):
-                settings.api_key = previous.api_key
+            settings = self.resolve(requested)
             data = settings.model_dump(exclude={"api_key"})
             data["api_key"] = settings.api_key.get_secret_value()
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,7 +129,7 @@ class SettingsStore:
             finally:
                 if temporary and os.path.exists(temporary):
                     os.unlink(temporary)
-            return settings.public()
+            return self.public()
 
 
 class ModelError(ValueError):
@@ -120,7 +149,8 @@ class ModelClient:
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         try:
             with httpx.Client(
-                timeout=httpx.Timeout(180, connect=15), follow_redirects=False,
+                timeout=httpx.Timeout(20 if method == "GET" else 180, connect=10),
+                follow_redirects=False,
                 trust_env=False,
             ) as client, client.stream(
                 method, settings.base_url + path, headers=headers, json=payload,
@@ -150,15 +180,16 @@ class ModelClient:
                 raise
             raise ModelError("模型接口返回了无效 JSON") from exc
 
-    def test(self) -> dict[str, Any]:
+    def catalog(self) -> dict[str, Any]:
         data = self._request("GET", "/models")
         entries = data.get("data")
         if not isinstance(entries, list):
             raise ModelError("模型列表格式无效，请检查兼容接口地址")
-        models = [str(item["id"]) for item in entries
-                  if isinstance(item, dict) and isinstance(item.get("id"), str)]
-        if self.settings.model not in models:
-            raise ModelError("连接成功，但所选模型不在服务返回的模型列表中，请修改模型名称")
+        labels = {item["id"]: item["name"] for item in DEEPSEEK_MODELS}
+        models = [{"id": str(item["id"]), "name": str(item.get("name") or (
+            labels.get(item["id"], item["id"]) if self.settings.provider == "deepseek"
+            else item["id"]
+        ))} for item in entries if isinstance(item, dict) and isinstance(item.get("id"), str)]
         result: dict[str, Any] = {"ok": True, "models": models, "message": "模型连接正常"}
         if self.settings.provider == "deepseek":
             balance = self._request("GET", "/user/balance")
@@ -171,6 +202,13 @@ class ModelClient:
             ]
         return result
 
+    def test(self) -> dict[str, Any]:
+        result = self.catalog()
+        models = [item["id"] for item in result["models"]]
+        if self.settings.model not in models:
+            raise ModelError("连接成功，但所选模型不在服务返回的模型列表中，请重新选择")
+        return {**result, "models": models}
+
     def generate(
         self, system: str, evidence: dict[str, Any],
     ) -> tuple[dict[str, Any], dict[str, int]]:
@@ -181,7 +219,7 @@ class ModelClient:
                 {"role": "user", "content": json.dumps(evidence, ensure_ascii=False)},
             ],
             "response_format": {"type": "json_object"},
-            "max_tokens": 6500,
+            "max_tokens": 9000,
             "stream": False,
         }
         if self.settings.provider == "deepseek":

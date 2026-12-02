@@ -12,6 +12,7 @@ from rednote_creator.models import CreatorProfile, Draft, IngestBatch  # noqa: T
 
 # FastAPI resolves these request annotations at runtime.
 if TYPE_CHECKING:
+    from rednote_creator.automation import AutomaticResearch
     from rednote_creator.research import ResearchService
     from rednote_creator.service import CreatorService
 
@@ -20,17 +21,28 @@ class SampleSelection(BaseModel):
     strategy: Literal["representative", "recent"]
 
 
-def create_router(service: CreatorService, research: ResearchService) -> APIRouter:
+def create_router(service: CreatorService, research: ResearchService,
+                  automatic: AutomaticResearch | None = None) -> APIRouter:
     """Register creator endpoints behind Host, Origin and write-header validation."""
     router = APIRouter(prefix="/api/creator", tags=["creator"])
 
     @router.get("/model-settings")
     def model_settings() -> dict[str, Any]:
-        return research.settings.read().public()
+        return {**research.settings.public(), "automation": research.automation_status()}
 
     @router.post("/model-settings")
     def save_model(payload: ModelSettings) -> dict[str, Any]:
-        return research.settings.save(payload)
+        try:
+            return automatic.configure(payload) if automatic else research.settings.save(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @router.post("/model-catalog")
+    def model_catalog(payload: ModelSettings) -> dict[str, Any]:
+        try:
+            return research.settings.catalog(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @router.post("/model-test")
     def model_test() -> dict[str, Any]:
@@ -60,7 +72,10 @@ def create_router(service: CreatorService, research: ResearchService) -> APIRout
     @router.post("/research-run", status_code=202)
     def run_research() -> dict[str, Any]:
         try:
-            return research.start()
+            job = research.start()
+            if automatic:
+                automatic.attach(job)
+            return job
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

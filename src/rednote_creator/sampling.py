@@ -11,6 +11,8 @@ from copy import deepcopy
 from datetime import datetime
 from typing import Any
 
+from rednote_creator import activity
+from rednote_creator.activity import is_recent, publication_time
 from rednote_creator.analysis import compare_peers, profile
 
 
@@ -116,8 +118,8 @@ def sample_posts(
 
     The newest known own note is always first. Representative mode then favors
     title/tag and time diversity; recent mode retains chronological priority.
-    Peer ranking also uses body-free views, so detail enrichment cannot move
-    the sample. Weak title-only peers remain candidates for downstream review.
+    Peers require a known publication in the preceding 30 days. Ranking uses
+    body-free views; weak title matches remain explicitly weak candidates.
     """
     if strategy not in {"recent", "representative"}:
         raise ValueError("strategy must be 'recent' or 'representative'")
@@ -145,7 +147,20 @@ def sample_posts(
         creator_id: [{**post, "body": ""} for post in posts]
         for creator_id, posts in eligible_peers.items()
     }
-    for peer in compare_peers(profile(own_view), peer_views, profiles)[:2]:
-        for post in _select(eligible_peers[peer["creator_id"]], 2, strategy):
+    active = [
+        peer for peer in compare_peers(profile(own_view), peer_views, profiles)
+        if peer["activity"] == "active"
+    ]
+    now = activity.current_time()
+    for peer in active[:2]:
+        posts = eligible_peers[peer["creator_id"]]
+        recent = [post for post in posts if is_recent(post, now=now)]
+        # Start with dated recent works; use older/unknown samples only when
+        # there are not two distinct recent works available for this account.
+        selected = _select(recent, 2, strategy)
+        if len(selected) < 2:
+            valid = [post for post in posts if (publication_time(post) or now) <= now]
+            selected = _select(valid, 2, strategy)
+        for post in selected:
             append(post, "peer", peer["display_name"])
     return result

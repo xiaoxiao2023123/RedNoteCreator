@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
+from rednote_creator import activity
+from rednote_creator.activity import publication_time
 from rednote_creator.analysis import audience, compare_peers, draft_advice, profile
 from rednote_creator.models import CreatorPost, CreatorProfile, Draft, IngestBatch
 
@@ -295,7 +297,8 @@ class CreatorService:
             if known
             else None
         )
-        comparisons = compare_peers(portrait, peers, profiles)
+        candidates = compare_peers(portrait, peers, profiles)
+        comparisons = [peer for peer in candidates if peer["activity"] == "active"]
         guidance = []
         if latest:
             advice = draft_advice(
@@ -313,6 +316,7 @@ class CreatorService:
         limits = [
             "分析基于已采集作品和可见互动，覆盖范围不代表完整历史。",
             "同行排序衡量主题相似与可学习线索；互动总量不作为质量或流量因果结论。",
+            "同行仅纳入有近30天发布时间证据的账号；样本不足不能判断其他账号已停止发稿。",
             "当前使用可解释的文本规则；未采集到的视频声音、画面和字幕不参与分析。",
         ]
         if not owner:
@@ -324,6 +328,7 @@ class CreatorService:
         return {
             "profile": portrait,
             "peers": comparisons,
+            "peer_candidates": [peer for peer in candidates if peer["activity"] != "active"],
             "latest_post": latest,
             "audience": audience(latest, interactions, own),
             "guidance": guidance,
@@ -376,6 +381,7 @@ class CreatorService:
         comparable = compare_peers(
             draft_profile, peers, {p["creator_id"]: p for p in self._rows("creator_profiles")}
         )
+        comparable = [peer for peer in comparable if peer["activity"] == "active"]
         advice["peer_references"] = comparable[:3]
         for peer in comparable[:2]:
             advice["suggestions"].append(
@@ -386,6 +392,99 @@ class CreatorService:
                 }
             )
         return advice
+
+    def verify_peer_activity(self) -> dict[str, Any]:
+        """Probe one public note for at most three related undated candidates.
+
+        Probes share the research detail queue and its daily limit. Completed or
+        failed probes are never retried automatically, even after a list refresh.
+        """
+        queued: list[str] = []
+        pending: list[str] = []
+        insufficient = 0
+        with self.db.conn:
+            self.db.conn.execute("BEGIN IMMEDIATE")
+            owner, own, peers, _ = self._data()
+            if not owner:
+                return {"queued": 0, "pending": 0, "insufficient": 0,
+                        "task_ids": [], "status": "needs_owner"}
+            candidates = compare_peers(
+                profile(own), peers,
+                {item["creator_id"]: item for item in self._rows("creator_profiles")},
+            )
+            unknown = [peer for peer in candidates if peer["activity"] == "unknown"][:3]
+            now = activity.current_time()
+            spent = self.db.conn.execute(
+                "SELECT COUNT(*) FROM xhs_tasks WHERE type='detail' AND created_at>=? "
+                "AND json_extract(payload_json,'$.creator_owner_id')=? "
+                "AND json_extract(payload_json,'$.purpose')='peer_activity'",
+                (datetime.now(UTC).date().isoformat(), owner["creator_id"]),
+            ).fetchone()[0]
+            for peer in unknown:
+                creator_id = peer["creator_id"]
+                previous_probe = self.db.conn.execute(
+                    "SELECT id,status FROM xhs_tasks WHERE type='detail' "
+                    "AND json_extract(payload_json,'$.creator_owner_id')=? "
+                    "AND json_extract(payload_json,'$.creator_id')=? "
+                    "AND json_extract(payload_json,'$.purpose')='peer_activity' "
+                    "ORDER BY rowid LIMIT 1", (owner["creator_id"], creator_id),
+                ).fetchone()
+                if previous_probe:
+                    if previous_probe["status"] in {"pending", "in_progress"}:
+                        pending.append(previous_probe["id"])
+                    else:
+                        insufficient += 1
+                    continue
+                # Keep observed list order. An unknown date is not a claim that
+                # this is the creator's newest work; one probe is a bounded check.
+                unresolved = [
+                    post for post in peers[creator_id]
+                    if ((published := publication_time(post)) is None or published > now)
+                    and post.get("url") and not post.get("detail_read")
+                ]
+                if not unresolved:
+                    insufficient += 1
+                    continue
+                post = unresolved[0]
+                existing = self.db.conn.execute(
+                    "SELECT id,status FROM xhs_tasks WHERE type='detail' "
+                    "AND json_extract(payload_json,'$.creator_owner_id')=? "
+                    "AND json_extract(payload_json,'$.note_id')=? ORDER BY rowid DESC LIMIT 1",
+                    (owner["creator_id"], post["note_id"]),
+                ).fetchone()
+                if existing:
+                    if existing["status"] in {"pending", "in_progress"}:
+                        pending.append(existing["id"])
+                    else:
+                        insufficient += 1
+                    continue
+                if spent >= 3:
+                    insufficient += 1
+                    continue
+                payload = {
+                    "note_id": post["note_id"], "creator_id": creator_id,
+                    "note_url": post["url"], "creator_owner_id": owner["creator_id"],
+                    "creator_studio": True, "purpose": "peer_activity",
+                }
+                task_id = self.queue.enqueue_with_id("detail", payload, daily_budget=14)
+                if not task_id:
+                    insufficient += 1
+                    continue
+                queued.append(task_id)
+                spent += 1
+                key = hashlib.sha256(
+                    _json(["detail", owner["creator_id"], post["note_id"]]).encode()
+                ).hexdigest()
+                self.db.conn.execute(
+                    "INSERT OR REPLACE INTO creator_collection VALUES(?,?,?)",
+                    (key, task_id, datetime.now(UTC).isoformat()),
+                )
+        return {
+            "queued": len(queued), "pending": len(queued) + len(pending),
+            "insufficient": insufficient,
+            "task_ids": queued + pending,
+            "status": "queued" if queued else ("pending" if pending else "insufficient"),
+        }
 
     def discover(self, *, retry_failed: bool = False) -> dict[str, Any]:
         """Atomically plan work; only explicit requests may replace failed jobs."""

@@ -13,8 +13,48 @@ async function send(message) {
   return result;
 }
 
+function showDiagnostics(state) {
+  const version = typeof state.extension_version === "string" && state.extension_version.trim();
+  const capabilities = Array.isArray(state.capabilities) ? state.capabilities : null;
+  const supportsDetail = capabilities?.includes("detail");
+  $("extension-version").textContent = version
+    ? `扩展后台版本：${version}` : "扩展后台版本：未知，请重新加载扩展。";
+  $("extension-capabilities").textContent = !capabilities
+    ? "正文补读：未知，当前后台未声明能力。"
+    : supportsDetail ? "正文补读：支持（detail）" : "正文补读：不支持，请更新并重新加载扩展。";
+
+  const collector = state.collector;
+  let message;
+  let matches = false;
+  if (!version || !capabilities) {
+    message = "无法确认正在运行的扩展版本。请在扩展管理页重新加载正确目录，再刷新此处。";
+  } else if (!state.connected) {
+    message = "本机服务未连接，暂时无法核对采集能力。";
+  } else if (!supportsDetail) {
+    message = "扩展尚未声明正文补读能力，无法确认可执行补读任务。";
+  } else if (!collector || typeof collector.supports_detail !== "boolean") {
+    message = "服务端未提供采集能力诊断，暂时无法确认匹配。";
+  } else if (typeof collector.last_seen_at !== "string" || !Number.isFinite(Date.parse(collector.last_seen_at))) {
+    message = "服务端尚未收到采集检查，请等待下一次检查后刷新。";
+  } else {
+    const seenAt = new Date(collector.last_seen_at).toLocaleString("zh-CN", {
+      hour12: false, timeZone: "Asia/Shanghai",
+    });
+    matches = collector.supports_detail;
+    message = matches
+      ? "声明一致：服务最近收到的采集请求支持正文补读。"
+      : "声明不一致：服务最近收到的请求未声明正文补读。请检查是否仍启用旧扩展，并重新加载正确目录。";
+    message += `\n最近收到：${seenAt}（北京时间）。此记录反映最近一次请求，不区分同时启用的多个扩展。`;
+  }
+  $("collector-compatibility").textContent = message;
+  $("collector-compatibility").dataset.matches = String(matches);
+}
+
 async function refresh() {
-  const state = await send({ type: "GET_STATUS" });
+  let state;
+  try { state = await send({ type: "GET_STATUS" }); }
+  catch (error) { showDiagnostics({ connected: false }); throw error; }
+  showDiagnostics(state);
   $("status").textContent = state.connected ? "已连接本地服务" : "本地服务未连接";
   $("status-dot").dataset.connected = String(state.connected);
   $("task-status").textContent = state.active_task

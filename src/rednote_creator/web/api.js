@@ -2,7 +2,8 @@
 export async function requestJson(path, { method = "GET", body } = {}) {
   if (!/^\/creator\/[a-z-]+$/.test(path)) throw new TypeError("Invalid workspace API path");
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 20000);
+  const connectionCheck = method === "POST" && /^\/creator\/model-(settings|catalog|test)$/.test(path);
+  const timeout = setTimeout(() => controller.abort(), connectionCheck ? 90000 : 20000);
   try {
     const response = await fetch(`/api${path}`, {
       method,

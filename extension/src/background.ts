@@ -1,4 +1,4 @@
-import { DEFAULT_BACKEND, normalizeBackend, taskUrl, type CollectionTask, type TaskResult } from './protocol.ts';
+import { COLLECTOR_CAPABILITIES, DEFAULT_BACKEND, normalizeBackend, taskUrl, type BackendHealth, type CollectionTask, type TaskResult } from './protocol.ts';
 const ALARM = 'rednote-creator-poll';
 const REQUEST_TIMEOUT = 15_000;
 const TASK_TIMEOUT = 35_000;
@@ -132,7 +132,7 @@ async function poll(): Promise<void> {
     // cooldown immediately. Bound the loop even if a test server has no pacing.
     for (let attempt = 0; attempt < 2; attempt++) {
       // Opt in to new task kinds so older installed extensions never claim them.
-      const response = await request(base, '/api/tasks/next?capabilities=detail');
+      const response = await request(base, `/api/tasks/next?capabilities=${COLLECTOR_CAPABILITIES.join(',')}`);
       if (response.status === 204) {
         const value = Number(response.headers.get('Retry-After') || 60);
         const seconds = Number.isFinite(value) ? Math.max(1, value) : 60;
@@ -180,8 +180,16 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       respond({ ok: true, backend_url: base });
     } else if (message.type === 'GET_STATUS') {
       const base = await backendUrl(); let connected = false; let error = lastError;
-      try { await request(base, '/api/health'); connected = true; } catch (failure) { error = String(failure); }
-      respond({ ok: true, backend_url: base, connected, error, active_task: active?.task.id || '', pending_results: (await pendingResults()).length, next_poll_at: nextPollAt, last_poll_at: lastPollAt, waiting_reason: waitingReason });
+      let health: BackendHealth = {};
+      try {
+        health = await (await request(base, '/api/health')).json() as BackendHealth;
+        connected = true;
+      } catch (failure) { error = String(failure); }
+      respond({ ok: true, backend_url: base, connected, error,
+        extension_version: chrome.runtime.getManifest().version,
+        capabilities: [...COLLECTOR_CAPABILITIES], collector: health.collector ?? null,
+        active_task: active?.task.id || '', pending_results: (await pendingResults()).length,
+        next_poll_at: nextPollAt, last_poll_at: lastPollAt, waiting_reason: waitingReason });
     } else if (message.type === 'SYNC_NOW') {
       void poll(); respond({ ok: true });
     } else if (message.type === 'OPEN_WORKSPACE') {

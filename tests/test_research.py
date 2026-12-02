@@ -7,14 +7,16 @@ import threading
 import time
 from collections.abc import Iterator
 from copy import deepcopy
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from rednote_creator import activity
 from rednote_creator.database import Database
 from rednote_creator.llm import ModelClient, ModelError, ModelSettings, SettingsStore
-from rednote_creator.research import ResearchService
+from rednote_creator.research import ResearchBusy, ResearchService
 from rednote_creator.research_schema import latest_source_id, validate_report
 from rednote_creator.service import CreatorService
 
@@ -76,7 +78,8 @@ def valid_report(posts: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 @pytest.fixture
-def research(tmp_path: Path) -> Iterator[ResearchService]:
+def research(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ResearchService]:
+    monkeypatch.setattr(activity, "current_time", lambda: datetime(2025, 1, 15, tzinfo=UTC))
     db = Database(tmp_path / "creator.db")
     db.initialize()
     creator = CreatorService(db)
@@ -97,6 +100,7 @@ def research(tmp_path: Path) -> Iterator[ResearchService]:
             "note_id": f"peer{index}",
             "creator_id": "peer",
             "title": title,
+            "published_at": "2025-01-04T00:00:00Z",
             "url": f"https://www.xiaohongshu.com/explore/peer{index}",
         }
         for index, title in enumerate(["AI检索示范", "AI词典工具"])
@@ -521,7 +525,9 @@ def test_running_job_remains_visible_and_not_resubmitted_when_body_changes(
         visible = research.state()["job"]
         assert visible["id"] == job["id"]
         assert visible["status"] == "running"
-        assert research.start()["id"] == job["id"]
+        assert visible["stale"] is True
+        with pytest.raises(ResearchBusy):
+            research.start()
         assert len(calls) == 1
         assert calls[0]["posts"][0]["body"] != new_body
     finally:
@@ -530,3 +536,85 @@ def test_running_job_remains_visible_and_not_resubmitted_when_body_changes(
     assert research.state()["job"]["id"] == job["id"]
     assert research.state()["job"]["stale"] is True  # Visible history, never a current cache hit.
     assert len(calls) == 1
+
+
+def test_frozen_sample_discards_unknown_and_stale_peers_from_model_pack(
+    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fill_bodies(research)
+    research.select("representative")
+    assert any(post["role"] == "peer" for post in research.sample())
+    monkeypatch.setattr(activity, "current_time", lambda: datetime(2025, 3, 1, tzinfo=UTC))
+    # A frozen old selection is not an exemption from the publication window.
+    assert all(post["role"] == "own" for post in research.pack(research.sample())["posts"])
+    research.creator.ingest({"posts": [{
+        "note_id": "unknown-peer", "creator_id": "unknown", "title": "AI检索示例",
+        "body": "已经读取正文但页面未提供日期。", "detail_read": True,
+    }]})
+    research.include_active_peers()
+    assert all(post["role"] == "own" for post in research.pack(research.sample())["posts"])
+
+
+def test_own_only_report_is_allowed_and_discloses_missing_recent_peers(
+    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fill_bodies(research)
+    monkeypatch.setattr(activity, "current_time", lambda: datetime(2025, 3, 1, tzinfo=UTC))
+    calls = []
+
+    def generate(_: ModelClient, system: str, pack: dict[str, Any]) -> tuple[dict[str, Any], dict]:
+        calls.append(pack)
+        return valid_report(pack["posts"]), {}
+
+    monkeypatch.setattr(ModelClient, "generate", generate)
+    state = research.state()
+    assert state["ready"] is True
+    assert state["coverage"]["peer_creators"] == 0
+    assert "尚无近30天" in state["message"]
+    job = wait_job(research, research.start()["id"])
+    assert job["status"] == "complete"
+    assert job["report"]["peers"] == []
+    assert any("没有生成虚构同行比较" in item for item in job["report"]["limitations"])
+    assert len(calls) == 1
+
+
+def test_newly_verified_active_peer_can_fill_frozen_own_only_sample(
+    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fill_bodies(research)
+    monkeypatch.setattr(activity, "current_time", lambda: datetime(2025, 3, 1, tzinfo=UTC))
+    research.select("representative")
+    previous = [post["note_id"] for post in research.sample()]
+    assert all(post["role"] == "own" for post in research.sample())
+    research.creator.ingest({"posts": [{
+        "note_id": "new-peer", "creator_id": "recent-peer", "title": "AI检索验证",
+        "body": "先给出操作步骤，再核对输出。", "detail_read": True,
+        "published_at": "2025-02-28T00:00:00Z",
+    }]})
+    research.include_active_peers()
+    selected = research.sample()
+    assert [post["note_id"] for post in selected if post["role"] == "own"] == previous
+    assert [post["note_id"] for post in selected if post["role"] == "peer"] == ["new-peer"]
+    research.include_active_peers()
+    assert research.sample() == selected
+
+
+def test_filling_one_remaining_peer_slot_never_admits_two_new_accounts(
+    research: ResearchService,
+) -> None:
+    research.db.conn.execute("DELETE FROM creator_posts WHERE note_id='peer1'")
+    research.db.conn.commit()
+    research.select("representative")
+    existing = research.sample()
+    assert [p["creator_id"] for p in existing if p["role"] == "peer"] == ["peer"]
+    research.creator.ingest({"posts": [{
+        "note_id": f"{creator}-note", "creator_id": creator, "title": "AI检索验证",
+        "body": "先给出操作步骤，再核对输出。", "detail_read": True,
+        "published_at": "2025-01-14T00:00:00Z",
+    } for creator in ["aaa", "bbb"]]})
+    research.include_active_peers()
+    selected = research.sample()
+    assert {p["creator_id"] for p in selected if p["role"] == "peer"} == {"peer", "aaa"}
+    assert [p["note_id"] for p in selected if p["role"] == "own"] == [
+        p["note_id"] for p in existing if p["role"] == "own"
+    ]

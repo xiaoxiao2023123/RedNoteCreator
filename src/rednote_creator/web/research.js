@@ -14,6 +14,7 @@ let loading = false;
 let submitting = false;
 let renderedJob = "";
 let ownerGeneration = 0;
+let currentCatalog = [];
 
 const node = (tag, text = "", className = "") => {
   const element = document.createElement(tag);
@@ -31,7 +32,7 @@ function errorText(error) {
   const detail = error.details?.detail;
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail)) return detail.map((item) => item.msg).join("；");
-  return error.name === "AbortError" ? "请求超时，请刷新状态查看结果。已提交的报告任务可能仍在后台运行。" : error.message || "请求失败，请重试。";
+  return error.name === "AbortError" ? "等待响应超时，配置可能已保存、分析也可能已在后台启动。请刷新页面检查进度，不要重复提交。" : error.message || "请求失败，请重试。";
 }
 function list(items) {
   const element = node("ul", "", "plain-list");
@@ -76,7 +77,7 @@ function renderReport(report, job) {
   output.replaceChildren();
   const usage = report.usage || job.usage || {};
   const generated = report.generated_at ? new Date(report.generated_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "时间未提供";
-  output.append(node("p", `本次报告：${report.provider || job.provider || ""} / ${report.model || job.model || ""} · ${generated}${usage.total_tokens != null ? ` · ${usage.total_tokens} tokens` : ""}`, "subtle"));
+  output.append(node("p", `本次报告：${modelLabel(report.model || job.model || "")} · ${generated}${usage.total_tokens != null ? ` · ${usage.total_tokens} tokens` : ""}`, "subtle"));
   output.append(node("p", "结论仅针对本报告引用的来源作品；切换当前样本不会改写已经生成的报告。", "subtle"));
   const position = block("从这些作品看，你的定位是什么");
   position.append(node("p", report.positioning?.summary), citations(report.positioning?.evidence, sources));
@@ -89,7 +90,7 @@ function renderReport(report, job) {
   }
   output.append(own);
   const peers = block("同行具体值得学什么");
-  if (!rows(report.peers).length) peers.append(node("p", "本次没有形成足够的同行分析，请查看样本与限制。", "muted"));
+  if (!rows(report.peers).length) peers.append(node("p", "本次尚无近 30 天活跃同行的足够正文，先展示自己的作品分析；同行部分等待后续资料补齐。", "muted"));
   for (const peer of rows(report.peers)) {
     const firstEvidence = rows(peer.learn).flatMap((item) => rows(item.evidence))[0];
     const name = sources.get(firstEvidence?.source_id)?.creator_name || peer.creator_id;
@@ -102,8 +103,9 @@ function renderReport(report, job) {
   if (latest) {
     const section = block("本次重点稿件，具体怎么改");
     section.append(sourceLink(sources.get(latest.source_id)), node("p", latest.diagnosis), actions(latest.changes, sources));
-    section.append(node("h4", "标题备选"), list(latest.title_options), node("h4", "开头建议"), node("p", latest.opening, "rewrite-text"), node("h4", "内容提纲"), list(latest.outline), node("h4", "结尾建议"), node("p", latest.closing, "rewrite-text"));
-    section.append(node("h4", "受众假设与验证"));
+    section.append(node("p", "以下改写为建议稿，不代表已经发生的真实经历；涉及个人经历或成果的内容，请核实并替换后使用。", "muted"));
+    section.append(node("h4", "标题备选"), list(latest.title_options), node("h4", "开头建议稿"), node("p", latest.opening, "rewrite-text"), node("h4", "内容提纲"), list(latest.outline), node("h4", "结尾建议稿"), node("p", latest.closing, "rewrite-text"));
+    section.append(node("h4", "受众假设与验证"), node("p", "以下是基于作品内容的受众假设，需用实际浏览和互动反馈验证。", "muted"));
     for (const item of rows(latest.audience)) section.append(node("h3", item.segment), node("p", item.reason), node("p", `发布后验证：${item.validation}`, "muted"));
     section.append(node("h4", "下一次发布的小实验"), node("p", latest.experiment));
     output.append(section);
@@ -118,12 +120,27 @@ function renderReport(report, job) {
   output.append(limits, manifest);
 }
 
+function modelLabel(id) {
+  return currentCatalog.find((item) => item.id === id)?.name
+    || rows(settings?.models_catalog).find((item) => item.id === id)?.name
+    || ({ "deepseek-flash": "DeepSeek-V4.1-Flash", "deepseek-v4-pro": "DeepSeek-V4-Pro" }[id])
+    || id;
+}
+function renderAutomation(automation = research?.automation || settings?.automation) {
+  const status = automation?.status || "off";
+  const labels = { off: "尚未启用首轮自动分析", waiting_account: "等待连接账号", preparing: "正在准备少量样本", waiting_evidence: "等待正文采集", waiting_model: "等待其他分析完成，之后会自动继续", dispatching: "正在提交首轮分析", running: "模型正在分析", complete: "首轮分析已完成", failed: "自动分析失败，需要手动重试" };
+  message("automation-status", `${labels[status] || "正在检查分析进度"}${automation?.message ? `：${automation.message}` : ""}`, status === "failed");
+}
 function updateRunButton() {
-  const running = research?.job?.status === "running";
-  $("research-run").disabled = submitting || running || !research?.ready || !settings?.configured || dirty;
-  $("research-run").textContent = running ? "模型分析进行中" : "发送所选正文并生成报告";
-  const destination = settings ? `${settings.provider} / ${settings.model}（${settings.base_url}）` : "你保存的模型服务";
-  $("research-disclosure").textContent = `点击生成会把上方所选作品的标题、正文、作者信息和你的创作方向发送至 ${destination}。远程模型可能按用量收费；不会自动调用模型。${dirty ? "当前设置尚未保存，请先保存。" : ""}`;
+  const automation = research?.automation || settings?.automation;
+  const waitingModel = automation?.status === "waiting_model";
+  const running = research?.job?.status === "running" || ["dispatching", "running"].includes(automation?.status);
+  const firstRoundPending = ["waiting_account", "preparing", "waiting_evidence"].includes(automation?.status) && !research?.job;
+  $("research-run").hidden = !settings?.configured || firstRoundPending;
+  $("research-run").disabled = submitting || waitingModel || running || !research?.ready || !settings?.configured || dirty;
+  $("research-run").textContent = waitingModel ? "等待其他分析完成" : running ? "模型分析进行中" : research?.job?.status === "failed" || automation?.status === "failed" ? "手动重试分析" : "重新分析";
+  const destination = settings ? modelLabel(settings.model) : "你保存的模型服务";
+  $("research-disclosure").textContent = `首轮分析会将所选作品的标题、正文、作者信息和创作方向发送至 ${destination}，可能产生服务商费用。刷新页面不会重复调用模型；失败后需手动重试。${dirty ? "当前编辑尚未保存。" : ""}`;
 }
 
 function renderResearch(data) {
@@ -140,16 +157,17 @@ function renderResearch(data) {
   }));
   if (!sample.length) $("research-sample-list").append(node("p", "尚未选出可用作品。先采集自己的历史笔记和同行候选。", "empty"));
   message("research-ready", data.message || (data.ready ? "正文准备就绪，可以生成报告。" : "正文资料尚不完整，请先补读。"), !data.ready);
+  renderAutomation(data.automation);
   const job = data.job;
-  if (job?.status === "running") message("research-status", `正在使用 ${job.provider} / ${job.model} 阅读所选正文，完成后自动展示。请勿重复提交。`);
+  if (job?.status === "running") message("research-status", `正在使用 ${modelLabel(job.model)} 阅读所选正文，完成后自动展示。请勿重复提交。`);
   else if (job?.status === "failed") message("research-status", `分析失败：${job.error || "服务未提供具体原因"}`, true);
-  else if (job?.status === "complete") message("research-status", job.stale ? "样本或模型设置已更新，下方保留上一次报告及其原始来源。需要分析当前样本时，请点击生成新报告。" : "深度报告已生成。结论基于下方列出的来源，受众描述仍需真实反馈验证。");
-  const key = job ? `${job.id}:${job.status}` : "none";
+  else if (job?.status === "complete") message("research-status", job.stale ? "样本或模型设置已更新，下方保留上一次报告及其原始来源。需要分析当前样本时，可以手动重新分析。" : "深度报告已生成。结论基于下方列出的来源，受众描述仍需真实反馈验证。");
+  const key = job ? `${job.id}:${job.status}` : `none:${data.automation?.status || "off"}`;
   if (key !== renderedJob) {
     renderedJob = key;
     if (!job) message("research-status", "当前账号与样本尚未生成深度报告。");
     if (job?.status === "complete" && job.report) renderReport(job.report, job);
-    else $("research-report").replaceChildren(node("p", job?.status === "running" ? "正在生成新的正文分析报告…" : job?.status === "failed" ? "本次未生成报告，请根据错误处理后再发起。" : "尚未生成深度报告。先配置模型、检查样本正文，再由你点击生成。", "empty"));
+    else $("research-report").replaceChildren(node("p", job?.status === "running" ? "正在生成新的正文分析报告…" : job?.status === "failed" ? "本次未生成报告，请根据错误处理后再发起。" : "尚未生成深度报告。保存模型配置后将自动开始首轮分析，进度会显示在上方。", "empty"));
   }
   updateRunButton();
 }
@@ -162,51 +180,93 @@ async function refreshResearch() {
   catch (error) { message("research-status", errorText(error), true); }
   finally { loading = false; }
 }
+function normalizedBase(value) { return String(value || "").trim().replace(/\/+$/, ""); }
+function hasReusableKey() {
+  return Boolean(settings?.has_api_key && settings.provider === $("model-provider").value
+    && normalizedBase(settings.base_url) === normalizedBase($("model-base").value));
+}
+function syncProviderForm() {
+  const provider = $("model-provider").value;
+  $("model-base-field").hidden = provider === "deepseek";
+  const saved = hasReusableKey();
+  $("model-key").required = provider !== "ollama" && !saved;
+  $("model-key").placeholder = saved ? "本机已保存；留空沿用" : provider === "ollama" ? "本地 Ollama 可留空" : "新用户请填写 API Key";
+  $("model-key-hint").textContent = saved
+    ? "本机已保存；留空沿用。密钥不会回显，输入新值可替换。"
+    : provider === "ollama" ? "本地 Ollama 通常不需要 API Key。"
+      : "此服务与地址尚无已保存密钥，请填写 API Key。密钥仅在本机保存。";
+}
+function populateModels(catalog, selected) {
+  currentCatalog = rows(catalog).map((item) => typeof item === "string" ? { id: item, name: item } : item).filter((item) => item?.id);
+  if (!currentCatalog.some((item) => item.id === selected)) currentCatalog.unshift({ id: selected, name: modelLabel(selected) });
+  $("model-name").replaceChildren(...currentCatalog.map((item) => { const option = node("option", item.name || item.id); option.value = item.id; return option; }));
+  $("model-name").value = selected;
+}
 function renderSettings(data) {
   settings = data;
   const providers = rows(data.providers).length ? data.providers : DEFAULTS;
   $("model-provider").replaceChildren(...providers.map((provider) => { const option = node("option", provider.label); option.value = provider.id; return option; }));
   $("model-provider").value = data.provider || "deepseek";
   $("model-base").value = data.base_url || DEFAULTS[0].base_url;
-  $("model-name").value = data.model || DEFAULTS[0].model;
+  populateModels(data.models_catalog, data.model || DEFAULTS[0].model);
   $("model-key").value = "";
-  $("model-key-hint").textContent = data.has_api_key ? "已保存密钥，留空保留同一服务与地址的密钥。更换服务或地址后需重新输入。" : "密钥不会回显；本地 Ollama 通常不需要 API Key。";
   dirty = false;
-  message("model-status", data.configured ? `已保存 ${data.provider} / ${data.model}，可以测试连接。` : "请完成模型配置后保存；连接测试不会提交作品正文。");
+  syncProviderForm();
+  $("model-settings-summary").textContent = data.configured ? `${modelLabel(data.model)} · ${data.has_api_key ? "密钥已保存在本机" : "已配置本地服务"} · 修改设置` : "配置模型，自动完成首轮分析";
+  $("model-settings").open = !data.configured;
+  message("model-status", data.configured ? `已配置 ${modelLabel(data.model)}。${data.has_api_key ? "密钥保留在本机，可直接沿用。" : "本地服务无需 API Key。"}` : "填写 API Key 后保存，即可自动完成首轮分析。刷新模型列表不会保存配置或发送作品。");
+  renderAutomation(data.automation);
   updateRunButton();
 }
-async function saveSettings() {
-  const payload = { provider: $("model-provider").value, base_url: $("model-base").value.trim(), model: $("model-name").value.trim() };
+function modelPayload() {
+  const payload = { provider: $("model-provider").value, base_url: $("model-base").value.trim(), model: $("model-name").value };
   if ($("model-key").value.trim()) payload.api_key = $("model-key").value.trim();
-  const data = await api("model-settings", payload);
-  renderSettings(data);
+  return payload;
 }
-async function modelAction(test) {
-  const buttons = $("model-form").querySelectorAll("button");
-  buttons.forEach((button) => { button.disabled = true; });
+async function saveAndStart() {
+  const button = $("model-save");
+  button.disabled = true;
   try {
-    await saveSettings();
-    if (test) {
-      message("model-status", "正在测试已保存的模型连接…");
-      const result = await api("model-test", {});
-      $("available-models").replaceChildren(...rows(result.models).map((model) => { const option = node("option"); option.value = model; return option; }));
-      const balance = rows(result.balance).map((item) => `${item.currency} ${item.total_balance}`).join("、");
-      message("model-status", `${result.message || (result.ok ? "连接成功" : "连接失败")}${balance ? ` · 余额：${balance}` : ""}`, !result.ok);
-    }
+    const data = await api("model-settings", { ...modelPayload(), auto_analyze: true });
+    renderSettings(data);
+    message("model-status", `已保存 ${modelLabel(data.model)}，后台正在安排首轮分析。无需再点击生成。`);
+    await refreshResearch();
   } catch (error) { message("model-status", errorText(error), true); }
-  finally { buttons.forEach((button) => { button.disabled = false; }); }
+  finally { button.disabled = false; }
 }
-$("model-form").addEventListener("input", () => { dirty = true; updateRunButton(); });
+async function refreshCatalog() {
+  const button = $("model-catalog");
+  button.disabled = true;
+  const payload = modelPayload();
+  try {
+    message("model-status", "正在读取服务提供的模型列表；不会保存配置或发送作品…");
+    const result = await api("model-catalog", payload);
+    if ($("model-provider").value !== payload.provider || normalizedBase($("model-base").value) !== normalizedBase(payload.base_url)) return;
+    populateModels(result.models, $("model-name").value);
+    const balance = rows(result.balance).map((item) => `${item.currency} ${item.total_balance}`).join("、");
+    message("model-status", `已读取 ${rows(result.models).length} 个可选模型${balance ? ` · 余额：${balance}` : ""}。当前选择与输入的密钥保持不变。`);
+  } catch (error) { message("model-status", errorText(error), true); }
+  finally { button.disabled = false; }
+}
+async function testSavedConnection() {
+  $("model-test").disabled = true;
+  try {
+    const result = await api("model-test", {});
+    const balance = rows(result.balance).map((item) => `${item.currency} ${item.total_balance}`).join("、");
+    message("model-status", `${result.message || (result.ok ? "连接成功" : "连接失败")}${balance ? ` · 余额：${balance}` : ""}${dirty ? "。测试的是已保存配置；当前编辑尚未保存。" : ""}`, !result.ok);
+  } catch (error) { message("model-status", errorText(error), true); }
+  finally { $("model-test").disabled = false; }
+}
+$("model-form").addEventListener("input", () => { dirty = true; syncProviderForm(); updateRunButton(); });
 $("model-provider").addEventListener("change", () => {
   const provider = rows(settings?.providers).find((item) => item.id === $("model-provider").value) || DEFAULTS.find((item) => item.id === $("model-provider").value);
-  if (provider) { $("model-base").value = provider.base_url; $("model-name").value = provider.model; }
+  if (provider) { $("model-base").value = provider.base_url; populateModels([], provider.model); }
   $("model-key").value = "";
-  $("model-key-hint").textContent = "更换服务或地址不会沿用其他服务的密钥。请按需输入新密钥。";
-  dirty = true;
-  updateRunButton();
+  dirty = true; syncProviderForm(); updateRunButton();
 });
-$("model-form").addEventListener("submit", (event) => { event.preventDefault(); void modelAction(false); });
-$("model-test").addEventListener("click", () => { if ($("model-form").reportValidity()) void modelAction(true); });
+$("model-form").addEventListener("submit", (event) => { event.preventDefault(); void saveAndStart(); });
+$("model-catalog").addEventListener("click", () => { if ($("model-form").reportValidity()) void refreshCatalog(); });
+$("model-test").addEventListener("click", () => { void testSavedConnection(); });
 $("research-refresh").addEventListener("click", () => { void refreshResearch(); });
 $("research-prepare").addEventListener("click", async () => {
   $("research-prepare").disabled = true;

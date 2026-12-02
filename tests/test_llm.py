@@ -181,7 +181,12 @@ def test_null_usage_is_missing_and_null_model_list_is_rejected(
         client.test()
 
 
-def test_settings_api_never_echoes_key_on_success_or_validation_failure(tmp_path: Path) -> None:
+def test_settings_api_never_echoes_key_on_success_or_validation_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ModelClient, "catalog", lambda _: {
+        "ok": True, "models": [{"id": "test-model", "name": "Synthetic model"}],
+    })
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1:18421") as client:
         saved = client.post(
             "/api/creator/model-settings",
@@ -203,3 +208,130 @@ def test_settings_api_never_echoes_key_on_success_or_validation_failure(tmp_path
         )
         assert invalid.status_code == 422
         assert SECRET not in invalid.text
+
+
+def test_catalog_uses_model_names_without_saving_key_or_requesting_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.method == "GET"
+        assert request.url.path == "/v1/models"
+        assert request.headers["authorization"] == f"Bearer {SECRET}"
+        return httpx.Response(200, json={"data": [
+            {"id": "test-model", "name": "Readable synthetic name"},
+            {"id": "second-model"}, None, {"id": 123},
+        ]})
+
+    transport(monkeypatch, respond)
+    store = SettingsStore(tmp_path / "model.json")
+    result = store.catalog(settings())
+    assert result["models"] == [
+        {"id": "test-model", "name": "Readable synthetic name"},
+        {"id": "second-model", "name": "second-model"},
+    ]
+    assert not store.path.exists()
+    assert store.read().public()["configured"] is False
+    assert SECRET not in json.dumps(result)
+    assert len(requests) == 1
+
+
+def test_catalog_endpoint_does_not_save_config_or_arm_automatic_analysis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests = []
+
+    def catalog(client: ModelClient) -> dict[str, Any]:
+        requests.append(client.settings)
+        return {"ok": True, "models": [{"id": "test-model", "name": "Synthetic"}]}
+
+    monkeypatch.setattr(ModelClient, "catalog", catalog)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1:18421") as client:
+        before = client.get("/api/creator/model-settings").json()
+        response = client.post("/api/creator/model-catalog", headers=HEADERS, json={
+            **settings().model_dump(exclude={"api_key"}), "api_key": SECRET,
+        })
+        assert response.status_code == 200
+        assert SECRET not in response.text
+        after = client.get("/api/creator/model-settings").json()
+        assert after["provider"] == before["provider"]
+        assert after["base_url"] == before["base_url"]
+        assert after["has_api_key"] is False
+        assert after["automation"]["status"] == "off"
+        assert not (tmp_path / "model.json").exists()
+        assert len(requests) == 1
+
+
+def test_catalog_failure_or_unavailable_model_does_not_replace_saved_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_app(tmp_path)
+    store = app.state.research_service.settings
+    store.save(settings(auto_analyze=False))
+    original = store.path.read_bytes()
+    monkeypatch.setattr(ModelClient, "catalog", lambda _: {
+        "ok": True, "models": [{"id": "different-model", "name": "Different"}],
+    })
+    with TestClient(app, base_url="http://127.0.0.1:18421") as client:
+        response = client.post("/api/creator/model-settings", headers=HEADERS, json={
+            **settings().model_dump(exclude={"api_key"}), "api_key": SECRET,
+        })
+        assert response.status_code == 422
+        assert store.path.read_bytes() == original
+        assert app.state.automatic_research.state()["status"] == "off"
+
+        def fail(_: ModelClient) -> dict[str, Any]:
+            raise ModelError("API Key 无效或已失效")
+
+        monkeypatch.setattr(ModelClient, "catalog", fail)
+        response = client.post("/api/creator/model-catalog", headers=HEADERS, json={
+            **settings().model_dump(exclude={"api_key"}), "api_key": SECRET,
+        })
+        assert response.status_code == 422
+        assert SECRET not in response.text
+        assert store.path.read_bytes() == original
+
+
+def test_catalog_blank_key_reuses_only_the_same_saved_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = []
+
+    def catalog(client: ModelClient) -> dict[str, Any]:
+        seen.append(client.settings.api_key.get_secret_value())
+        return {"ok": True, "models": [{"id": "test-model", "name": "Synthetic"}]}
+
+    monkeypatch.setattr(ModelClient, "catalog", catalog)
+    store = SettingsStore(tmp_path / "model.json")
+    store.save(settings())
+    original = store.path.read_bytes()
+    blank = settings().model_copy(update={"api_key": SecretStr("")})
+    store.catalog(blank)
+    store.catalog(blank.model_copy(update={"base_url": "https://different.example/v1"}))
+    assert seen == [SECRET, ""]
+    assert store.path.read_bytes() == original
+
+
+def test_deepseek_catalog_reads_names_and_balance_without_generation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        paths.append(request.url.path)
+        if request.url.path == "/models":
+            return httpx.Response(200, json={"data": [{"id": "deepseek-flash"}]})
+        assert request.url.path == "/user/balance"
+        return httpx.Response(200, json={"balance_infos": [
+            {"currency": "CNY", "total_balance": "12.00"},
+        ]})
+
+    transport(monkeypatch, respond)
+    result = ModelClient(ModelSettings(api_key=SecretStr(SECRET))).catalog()
+    assert result["models"] == [{"id": "deepseek-flash", "name": "DeepSeek-V4.1-Flash"}]
+    assert result["balance"] == [{"currency": "CNY", "total_balance": "12.00"}]
+    assert paths == ["/models", "/user/balance"]
+    assert SECRET not in json.dumps(result)

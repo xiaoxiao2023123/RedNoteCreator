@@ -42,7 +42,10 @@ class PeerReading(ReportModel):
     similarities: list[str] = Field(min_length=1, max_length=4)
     differences: list[str] = Field(min_length=1, max_length=4)
     learn: list[Action] = Field(min_length=1, max_length=3)
-    sources: str
+    sources: str = Field(description=(
+        "正文明确披露的论文、活动、机构或外部资料名称；未披露则写未知。"
+        "说明出处属于哪篇样本，不得仅填S编号，也不能把猜测写成信息来源。"
+    ))
 
 
 class AudienceHypothesis(ReportModel):
@@ -66,7 +69,7 @@ class LatestReading(ReportModel):
 class ResearchReport(ReportModel):
     positioning: Positioning
     own_content: list[ContentReading] = Field(min_length=1, max_length=3)
-    peers: list[PeerReading] = Field(min_length=1, max_length=2)
+    peers: list[PeerReading] = Field(default_factory=list, max_length=2)
     latest: LatestReading
     limitations: list[str] = Field(min_length=1, max_length=8)
 
@@ -121,16 +124,29 @@ SYSTEM_PROMPT = """你是小红书内容编辑，为创作者做少量样本的�
 你只能分析选中作品的标题和正文。没有读到图片、声音、视频画面，不能声称看过完整视频。
 样本是标题近似抽样，不是全部历史。未知发布时间不冒充最新。body为空时只能描述标题线索，
 不可编造正文。不要用算法标签把生活随笔硬判为技术教程。说清“这篇到底在讲什么”。
+positioning.summary应写清：这几篇实际在表达什么、读者为何可能关注、哪些是稳定风格、
+哪些只是单篇现象；引用不同作品支持判断。结论限于这些样本，不能以三篇代替全账号历史。
+自述简介仅是作者自述，不能代替作品证据。
+own_content要复述具体论点/叙事转折/读者得到什么，避免“主题明确”“增加案例”等通用套话。
+每项weakness说明具体哪段缺什么、为何影响这篇阅读；不适用技术教程的随笔不要硬加教程。
 区分个人创作者、企业技术账号、招聘/商业号：有同主题不等于直接竞品，明确哪些值得学、
-哪些不适合照搬，以及取舍原因。未披露的选题/信息来源必须写“未知”，不得猜测。
+哪些不适合照搬，以及取舍原因。sources写正文明确披露的论文/活动/机构/资料名称并标S编号，
+不能只罗列S编号。未披露的选题/信息来源必须写“未知”，不得猜测。
+同行仅限提供的近30天有发布证据账号；没有peer作品时peers输出空数组并说明缺口。
+同行summary解释它在做哪类内容、服务哪种读者需求；每个学习动作须对应具体原文和可迁移写法。
 没有互动用户/曝光数据：audience只能是内容受众假设，不推断真实点赞者的性别、年龄、收入、
-地域、职业身份或最佳发布时间，不把点赞量当质量因果。给出验证受众假设的方法。
+地域、职业身份或最佳发布时间，不把点赞量当质量因果。假设群体按内容兴趣/需求描述，
+不要添加“年轻”等年龄、人口标签。给出验证受众假设的方法。
 建议要能执行：具体标题、开头、段落顺序、结尾提问、一个下一篇可验证的小实验。
 改写沿用作者已有事实和语气，不虚构亲历事件，不替用户决定职业去留。
+opening/closing必须能由作者原文支持，未提供的时间、地点和触发事件不能改写成第一人称事实；
+需要新事实时用【请补充真实触发场景】这样的占位，绝不编造“下班路上”等经历。
+批评原文之前核对原句：不能把文中第二句说成开头，不能说已有内容不存在。
 所有 evidence 引用 source_id 和原文中连续的短 quote（2至60字，保留标点，不拼接、改字、
 省略号）。引用以短证据为主，不大量复述同行。只能用提供的ID，不生成URL。
 每个自己的样本必须恰好出现在own_content一次；每个同行账号在peers恰好出现一次。
 positioning.evidence只能引自己；peers.learn.evidence只能引该同行。
 latest.source_id必须等于数据包的latest_source_id（所选样本中已知时间最新的自有作品）。
-每字段尽量30至80字，整份中文约1800字，给2条学习动作、2条改稿动作、2个标题即可。
+定位说明约150至250字，其余字段按需要写具体；整份中文约2200至3000字。
+给2条可执行学习动作、2至3条改稿动作、2个标题即可，不堆泛泛标签，不用虚构示例凑内容。
 输出严格遵守用户数据包内 output_schema，不得增加字段。"""

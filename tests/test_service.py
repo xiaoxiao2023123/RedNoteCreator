@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -11,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from rednote_creator import activity
 from rednote_creator.api import create_router
 from rednote_creator.database import Database
 from rednote_creator.llm import SettingsStore
@@ -19,6 +21,11 @@ from rednote_creator.service import CreatorService
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+@pytest.fixture(autouse=True)
+def fixed_activity_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(activity, "current_time", lambda: datetime(2025, 1, 30, tzinfo=UTC))
 
 
 @pytest.fixture
@@ -50,6 +57,7 @@ def test_empty_workspace_has_no_invented_profile(service: CreatorService) -> Non
     assert report["latest_post"] is None
     assert report["audience"]["expected"] == []
     assert service.discover()["status"] == "needs_owner"
+    assert service.verify_peer_activity()["status"] == "needs_owner"
 
 
 def test_pipeline_profiles_peers_drafts_and_observed_audience(service: CreatorService) -> None:
@@ -412,3 +420,147 @@ def test_feed_card_cannot_replace_or_fill_a_confirmed_detail_body(
     assert stored["detail_read"] is True
     assert stored["body"] == detail_body
     assert stored["like_count"] == 9
+
+
+def test_activity_verification_is_bounded_idempotent_and_owner_scoped(
+    service: CreatorService,
+) -> None:
+    setup(service)
+    service.ingest({"posts": [post("own")] + [
+        post(f"candidate-{i}", f"peer-{i}", published_at=None) for i in range(5)
+    ]})
+    assert service.report()["peers"] == []
+    first = service.verify_peer_activity()
+    assert first["queued"] == first["pending"] == 3
+    again = service.verify_peer_activity()
+    assert again["queued"] == 0
+    assert again["pending"] == 3
+    assert set(again["task_ids"]) == set(first["task_ids"])
+    assert service.queue.interval_seconds == 60
+    rows = service.db.conn.execute(
+        "SELECT payload_json FROM xhs_tasks WHERE type='detail'"
+    ).fetchall()
+    assert {json.loads(row[0])["note_id"] for row in rows} == {
+        "candidate-0", "candidate-1", "candidate-2",
+    }
+    assert all(json.loads(row[0])["purpose"] == "peer_activity" for row in rows)
+
+    service.setup({"creator_id": "new-owner"})
+    service.ingest({"posts": [post("new-own", "new-owner")]})
+    switched = service.verify_peer_activity()
+    assert switched["queued"] == 3
+    assert not set(switched["task_ids"]) & set(first["task_ids"])
+
+
+def test_activity_requires_observed_date_and_terminal_probes_never_loop(
+    service: CreatorService,
+) -> None:
+    setup(service)
+    service.ingest({"posts": [
+        post("own"), post("unknown", "peer", published_at=None),
+        post("old", "old-peer", published_at="2024-01-01T00:00:00Z"),
+    ]})
+    first = service.verify_peer_activity()
+    assert first["queued"] == 1
+    assert {peer["activity"] for peer in service.report()["peer_candidates"]} == {
+        "unknown", "no_recent_evidence",
+    }
+    service.db.conn.execute("UPDATE xhs_tasks SET status='failed' WHERE type='detail'")
+    service.db.conn.commit()
+    service.ingest({"posts": [post("another", "peer", published_at=None)]})
+    assert service.verify_peer_activity()["queued"] == 0
+    assert service.verify_peer_activity()["insufficient"] == 1
+    assert service.report()["peers"] == []
+
+    service.ingest({"posts": [post(
+        "unknown", "peer", published_at="2025-01-29T00:00:00Z", detail_read=True,
+    )]})
+    selected = service.state()["report"]["peers"]
+    assert [peer["creator_id"] for peer in selected] == ["peer"]
+    assert selected[0]["activity"] == "active"
+    assert selected[0]["last_published_at"] == "2025-01-29T00:00:00+00:00"
+    assert service.verify_peer_activity()["queued"] == 0
+
+
+def test_activity_probe_reuses_any_existing_detail_task(service: CreatorService) -> None:
+    setup(service)
+    service.ingest({"posts": [post("own"), post("unknown", "peer", published_at=None)]})
+    task_id = service.queue.enqueue_with_id("detail", {
+        "note_id": "unknown", "creator_id": "peer", "creator_owner_id": "owner",
+        "note_url": "https://www.xiaohongshu.com/explore/unknown", "creator_studio": True,
+    })
+    result = service.verify_peer_activity()
+    assert result["queued"] == 0
+    assert result["pending"] == 1
+    assert result["task_ids"] == [task_id]
+
+
+def test_activity_probe_uses_an_unread_public_note_not_a_known_old_or_missing_url(
+    service: CreatorService,
+) -> None:
+    setup(service)
+    service.ingest({"posts": [
+        post("own"),
+        post("known-old", "peer", published_at="2024-01-01T00:00:00Z"),
+        post("missing-url", "peer", published_at=None, url=""),
+        post("already-read", "peer", published_at=None, detail_read=True),
+        post("readable", "peer", published_at=None),
+    ]})
+    result = service.verify_peer_activity()
+    assert result["queued"] == 1
+    payload = json.loads(service.db.conn.execute(
+        "SELECT payload_json FROM xhs_tasks WHERE id=?", (result["task_ids"][0],),
+    ).fetchone()[0])
+    assert payload["note_id"] == "readable"
+    assert service.report()["peers"] == []
+
+
+def test_activity_probe_shares_daily_detail_budget(service: CreatorService) -> None:
+    setup(service)
+    service.ingest({"posts": [post("own")] + [
+        post(f"candidate-{i}", f"peer-{i}", published_at=None) for i in range(3)
+    ]})
+    for i in range(13):
+        assert service.queue.enqueue_with_id("detail", {"note_id": f"already-{i}"})
+    result = service.verify_peer_activity()
+    assert result["queued"] == 1
+    assert result["insufficient"] == 2
+    assert service.verify_peer_activity()["queued"] == 0
+    assert service.db.conn.execute(
+        "SELECT COUNT(*) FROM xhs_tasks WHERE type='detail'"
+    ).fetchone()[0] == 14
+
+
+def test_activity_probes_do_not_expand_after_three_candidates_have_old_dates(
+    service: CreatorService,
+) -> None:
+    setup(service)
+    service.ingest({"posts": [post("own")] + [
+        post(f"candidate-{i}", f"peer-{i}", published_at=None) for i in range(6)
+    ]})
+    assert service.verify_peer_activity()["queued"] == 3
+    service.db.conn.execute("UPDATE xhs_tasks SET status='completed' WHERE type='detail'")
+    service.db.conn.commit()
+    service.ingest({"posts": [
+        post(f"candidate-{i}", f"peer-{i}", published_at="2024-01-01T00:00:00Z",
+             detail_read=True) for i in range(3)
+    ]})
+    assert service.verify_peer_activity()["queued"] == 0
+    assert service.verify_peer_activity()["insufficient"] == 3
+    assert service.db.conn.execute(
+        "SELECT COUNT(*) FROM xhs_tasks WHERE type='detail'"
+    ).fetchone()[0] == 3
+
+
+def test_concurrent_activity_probes_do_not_duplicate_tasks(service: CreatorService) -> None:
+    setup(service)
+    service.ingest({"posts": [post("own"), post("unknown", "peer", published_at=None)]})
+    second = CreatorService(service.db)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(
+            lambda index: (service if index % 2 else second).verify_peer_activity(), range(8),
+        ))
+    assert sum(result["queued"] for result in results) == 1
+    assert service.db.conn.execute(
+        "SELECT COUNT(*) FROM xhs_tasks WHERE type='detail'"
+    ).fetchone()[0] == 1

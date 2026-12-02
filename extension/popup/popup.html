@@ -16,8 +16,9 @@
     <p id="background-error" role="status" hidden></p>
     <p id="notice" role="status" aria-live="polite" hidden></p>
   </section>
+  <section class="diagnostics" aria-label="扩展诊断"><p id="extension-version">正在读取扩展版本…</p><p id="extension-capabilities">正在读取采集能力…</p><p id="collector-compatibility">正在检查后端兼容性…</p></section>
   <div class="actions"><button id="open-workspace" type="button">打开创作者工作台 ↗</button><button id="open-xhs" class="secondary" type="button">打开小红书</button><button id="sync" class="text-button" type="button">检查采集任务</button></div>
-  <p class="hint">在小红书打开自己的主页和历史笔记，扩展会补充可读取的作品。在工作台选择模型、检查少量样本正文后，可以手动生成有原文依据的深度报告。</p>
+  <p class="hint">在小红书打开自己的主页和历史笔记，扩展会补充可读取的作品。在工作台配置模型并保存，后台会自动补读少量样本并生成首轮正文报告；失败后可以手动重试。</p>
   <details><summary>本地服务地址</summary><form id="backend-form"><label for="backend-url">后端地址</label><input id="backend-url" type="url" value="http://127.0.0.1:18421" required spellcheck="false"><small>仅支持本机 http://127.0.0.1:端口，默认 18421。</small><button class="secondary" type="submit">保存地址</button></form></details>
   <footer>作品保存在本机；生成报告会按你的选择发送正文到模型服务。</footer>
 </body>

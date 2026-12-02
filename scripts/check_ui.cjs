@@ -71,14 +71,23 @@ async function main() {
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => {
+      window.testTimeouts = [];
+      const schedule = window.setTimeout;
+      window.setTimeout = (callback, delay, ...args) => {
+        window.testTimeouts.push(delay);
+        return schedule(callback, delay, ...args);
+      };
+    });
     const errors = [];
     const writes = [];
     const external = [];
     let stateError = false;
     let fixture = { owner: null, coverage: {}, tasks: [], report: {} };
-    let modelSettings = { provider: "deepseek", base_url: "https://api.deepseek.com", model: "deepseek-flash", configured: false, has_api_key: false, providers: [] };
+    const modelsCatalog = [{ id: "deepseek-flash", name: "DeepSeek-V4.1-Flash" }, { id: "deepseek-v4-pro", name: "DeepSeek-V4-Pro" }];
+    let modelSettings = { provider: "deepseek", base_url: "https://api.deepseek.com", model: "deepseek-flash", configured: false, has_api_key: false, providers: [], models_catalog: modelsCatalog, auto_analyze: true };
     let researchFixture = {
-      strategy: "representative", ready: false, message: "选中的作品正文尚不完整", job: null,
+      strategy: "representative", ready: false, message: "选中的作品正文尚不完整", job: null, automation: { status: "off", message: "保存配置后开始首轮" },
       coverage: { own_posts: 12, own_bodies: 1, peer_posts: 8, peer_bodies: 0, peer_creators: 2 },
       sample: [{ ...post, source_id: "own:1", role: "own", creator_name: "测试博主", has_body: true, detail_read: true }, { ...post, source_id: "peer:1", role: "peer", creator_name: "测试同行", has_body: false, detail_read: false }],
     };
@@ -118,10 +127,13 @@ async function main() {
         if (url.pathname.endsWith("/model-settings")) {
           if (request.method() === "POST") {
             const { api_key, ...configuration } = request.postDataJSON();
-            modelSettings = { ...modelSettings, ...configuration, configured: true, has_api_key: Boolean(api_key) || modelSettings.has_api_key };
+            assert.equal(configuration.auto_analyze, true);
+            modelSettings = { ...modelSettings, ...configuration, configured: true, has_api_key: Boolean(api_key) || modelSettings.has_api_key, automation: { status: "preparing", message: "后台正在准备首轮样本" } };
+            researchFixture.automation = modelSettings.automation;
           }
           body = modelSettings;
         }
+        if (url.pathname.endsWith("/model-catalog")) body = { models: modelsCatalog, key_status: "provided", balance: [{ currency: "CNY", total_balance: "1.00" }] };
         if (url.pathname.endsWith("/model-test")) body = { ok: true, message: "模型连接测试成功", models: ["deepseek-flash"], balance: [{ currency: "CNY", total_balance: "1.00" }] };
         if (url.pathname.endsWith("/research-state")) body = researchFixture;
         if (url.pathname.endsWith("/research-select")) { researchFixture.strategy = request.postDataJSON().strategy; body = researchFixture; }
@@ -131,6 +143,7 @@ async function main() {
         }
         if (url.pathname.endsWith("/research-run")) {
           researchFixture.job = { id: "research-fixture", status: "running", model: "deepseek-flash", provider: "deepseek" };
+          researchFixture.automation = { status: "running", message: "测试模型正在分析" };
           return route.fulfill({ status: 202, json: researchFixture.job });
         }
         return route.fulfill({ json: body });
@@ -149,6 +162,8 @@ async function main() {
     await page.goto("http://rnc-test.local/");
     await page.getByText("连接你的小红书账号", { exact: true }).waitFor();
     assert.equal(await page.locator("#discover").isDisabled(), true);
+    assert.equal(await page.locator("#data-debug").evaluate((element) => element.open), false);
+    await page.locator("#data-debug > summary").click();
     fixture = state;
     await page.getByRole("button", { name: "刷新数据" }).click();
     await page.getByText("测试博主 · 创作档案").waitFor();
@@ -214,11 +229,17 @@ async function main() {
     assert.match(await page.locator("#draft-result").textContent(), /账号已切换/);
     assert.equal(await page.locator("#draft-body").inputValue(), "先选择实际案例，再演示具体步骤。");
 
-    // Model calls occur only after an explicit run, never on load or selection.
+    // Saving once enables server automation; reads never dispatch a paid run.
+    await page.locator("#data-debug").evaluate((element) => { element.open = false; });
+    await page.locator("#sample-controls > summary").click();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
     await page.locator("#research-refresh").click();
     await page.getByText("本次选中 2 篇，其中 1 篇有正文。", { exact: false }).waitFor();
-    assert.equal(await page.locator("#research-run").isDisabled(), true);
+    assert.equal(await page.locator("#model-base-field").isVisible(), false);
+    assert.equal(await page.locator("#model-key").getAttribute("required") !== null, true);
+    assert.equal(await page.locator("#model-name option:checked").textContent(), "DeepSeek-V4.1-Flash");
+    await page.locator("#model-save").click();
+    assert.equal(writes.filter((url) => url.endsWith("/model-settings")).length, 0);
     await page.locator("#research-strategy").selectOption("recent");
     await page.waitForFunction(() => !document.getElementById("research-strategy").disabled);
     assert.equal(researchFixture.strategy, "recent");
@@ -226,30 +247,69 @@ async function main() {
     await page.locator("#research-resample").click();
     await page.waitForFunction(() => !document.getElementById("research-resample").disabled);
     assert.equal(writes.filter((url) => url.endsWith("/research-select")).length, selectionCount + 1);
-    assert.equal(researchFixture.strategy, "recent");
     assert.equal(writes.filter((url) => url.endsWith("/research-prepare")).length, 0);
-    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
     await page.locator("#model-key").fill("fixture-key-not-real");
+    await page.locator("#model-name").selectOption("deepseek-v4-pro");
+    await page.locator("#model-catalog").click();
+    await page.getByText("已读取 2 个可选模型", { exact: false }).waitFor();
+    assert.equal(await page.locator("#model-key").inputValue(), "fixture-key-not-real");
+    assert.equal(await page.locator("#model-name").inputValue(), "deepseek-v4-pro");
+    assert.equal(writes.filter((url) => url.endsWith("/model-settings")).length, 0);
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
+    await page.locator("#model-name").selectOption("deepseek-flash");
+    await page.locator("#model-save").click();
+    await page.getByText("正在准备少量样本", { exact: false }).waitFor();
+    assert.equal(writes.filter((url) => url.endsWith("/model-settings")).length, 1);
+    assert.equal(await page.locator("#model-key").inputValue(), "");
+    assert.equal(await page.locator("#model-key").getAttribute("required"), null);
+    assert.match(await page.locator("#model-key-hint").textContent(), /本机已保存；留空沿用/);
+    assert.equal((await page.locator("body").textContent()).includes("fixture-key-not-real"), false);
+    assert.equal(await page.locator("#model-settings").evaluate((element) => element.open), false);
+    assert.match(await page.locator("#model-settings-summary").textContent(), /密钥已保存在本机/);
+    await page.locator("#model-settings-summary").click();
     await page.locator("#model-test").click();
     await page.getByText("模型连接测试成功", { exact: false }).waitFor();
-    assert.equal(await page.locator("#model-key").inputValue(), "");
-    assert.equal((await page.locator("body").textContent()).includes("fixture-key-not-real"), false);
-    await page.locator("#research-prepare").click();
-    await page.waitForFunction(() => !document.getElementById("research-run").disabled);
-    assert.match(await page.locator("#research-disclosure").textContent(), /发送至 deepseek/);
-    await page.locator("#research-run").click();
+    assert.equal(writes.filter((url) => url.endsWith("/model-settings")).length, 1);
+    assert.equal(await page.evaluate(() => window.testTimeouts.filter((delay) => delay === 90000).length), 3);
+    assert.ok(await page.evaluate(() => window.testTimeouts.includes(20000)));
+    // Simulate the backend finishing its evidence preparation and starting work.
+    researchFixture.automation = { status: "dispatching", message: "后台提交中" };
+    await page.locator("#research-refresh").click();
+    await page.getByText("正在提交首轮分析", { exact: false }).waitFor();
+    assert.equal(await page.locator("#research-run").isDisabled(), true);
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
+    researchFixture = { ...researchFixture, ready: true, automation: { status: "waiting_model", message: "另一个账号的模型请求仍在运行" } };
+    await page.locator("#research-refresh").click();
+    await page.getByText("等待其他分析完成，之后会自动继续", { exact: false }).waitFor();
+    assert.equal(await page.locator("#research-run").isDisabled(), true);
+    assert.equal(await page.locator("#research-run").textContent(), "等待其他分析完成");
+    assert.equal(await page.locator("#automation-status.error-text").count(), 0);
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
+    researchFixture = { ...researchFixture, ready: true, message: "测试样本正文已准备", automation: { status: "running", message: "首轮自动分析中" }, job: { id: "auto-first", status: "running", model: "deepseek-flash", provider: "deepseek" } };
+    await page.locator("#research-refresh").click();
     await page.getByText("模型分析进行中", { exact: true }).waitFor();
-    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 1);
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
     researchFixture.job = { ...researchFixture.job, status: "complete", report: reportFixture };
+    researchFixture.automation = { status: "complete", message: "首轮报告完成" };
     await page.locator("#research-refresh").click();
     await page.getByText("深度测试：具体任务里的工具实测", { exact: true }).waitFor();
+    assert.match(await page.locator("#research-report").textContent(), /受众假设，需用实际浏览和互动反馈验证/);
+    assert.match(await page.locator("#research-report").textContent(), /建议稿，不代表已经发生的真实经历/);
+    assert.equal(await page.getByRole("heading", { name: "开头建议稿", exact: true }).count(), 1);
     assert.equal(await page.locator("#research-report img").count(), 0);
     assert.equal(await page.locator('#research-report a[href*="malicious"]').count(), 0);
     assert.ok(await page.locator('#research-report a[href^="https://www.xiaohongshu.com/"]').count() > 0);
     await page.locator("#research-report").screenshot({ path: path.join(output, "deep-report-test.png") });
+    // Polling a completed or failed job never repeats a paid call.
+    await page.locator("#research-refresh").click();
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
     researchFixture.job = { ...researchFixture.job, id: "failed-report", status: "failed", error: "测试模型余额不足", report: null };
+    researchFixture.automation = { status: "failed", message: "测试模型余额不足" };
     await page.locator("#research-refresh").click();
     await page.getByText("分析失败：测试模型余额不足", { exact: true }).waitFor();
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
+    await page.getByRole("button", { name: "手动重试分析" }).click();
+    await page.getByText("模型分析进行中", { exact: true }).waitFor();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 1);
 
     // The popup uses a stub extension runtime, never a real browser account.
