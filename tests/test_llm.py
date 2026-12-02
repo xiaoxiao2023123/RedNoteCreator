@@ -335,3 +335,163 @@ def test_deepseek_catalog_reads_names_and_balance_without_generation(
     assert result["balance"] == [{"currency": "CNY", "total_balance": "12.00"}]
     assert paths == ["/models", "/user/balance"]
     assert SECRET not in json.dumps(result)
+
+
+def test_public_settings_distinguish_unsaved_defaults_from_local_configuration(
+    tmp_path: Path,
+) -> None:
+    store = SettingsStore(tmp_path / "model.json")
+    fresh = store.public()
+    assert fresh["settings_saved"] is False
+    assert fresh["has_api_key"] is False
+    assert fresh["configured"] is False
+    saved = store.save(settings())
+    assert saved["settings_saved"] is True
+    assert saved["provider"] == "openai_compatible"
+    assert saved["model"] == "test-model"
+    assert SECRET not in json.dumps(saved)
+    assert SettingsStore(store.path).public()["settings_saved"] is True
+
+
+@pytest.mark.parametrize("payload", [
+    {},
+    {"provider": "deepseek"},
+    {"model": "deepseek-flash"},
+    {"provider": "", "model": "deepseek-flash"},
+    {"provider": "deepseek", "model": ""},
+    {"provider": "deepseek", "model": "   "},
+])
+def test_api_requires_explicit_provider_and_model_before_saving_or_connecting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: dict[str, str],
+) -> None:
+    def forbidden(_: ModelClient) -> dict[str, Any]:
+        raise AssertionError("an incomplete selection must not contact the model service")
+
+    monkeypatch.setattr(ModelClient, "catalog", forbidden)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1:18421") as client:
+        response = client.post("/api/creator/model-settings", headers=HEADERS, json={
+            **payload, "api_key": SECRET,
+        })
+        assert response.status_code == 422
+        assert SECRET not in response.text
+        assert not (tmp_path / "model.json").exists()
+        assert client.get("/api/creator/model-settings").json()["settings_saved"] is False
+
+
+@pytest.mark.parametrize("supplied_model", [None, ""])
+def test_catalog_api_accepts_no_model_without_selecting_or_saving_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, supplied_model: str | None,
+) -> None:
+    seen: list[ModelSettings] = []
+
+    def catalog(client: ModelClient) -> dict[str, Any]:
+        seen.append(client.settings)
+        return {"ok": True, "models": [{"id": "choose-me", "name": "Choose me"}]}
+
+    monkeypatch.setattr(ModelClient, "catalog", catalog)
+    payload = {"provider": "openai_compatible", "api_key": SECRET}
+    if supplied_model is not None:
+        payload["model"] = supplied_model
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1:18421") as client:
+        response = client.post("/api/creator/model-catalog", headers=HEADERS, json=payload)
+        assert response.status_code == 200
+        assert seen[0].model == "", "querying the catalog must not silently select a model"
+        assert seen[0].base_url == "https://api.openai.com/v1"
+        state = client.get("/api/creator/model-settings").json()
+        assert state["settings_saved"] is False
+        assert state["has_api_key"] is False
+        assert state["automation"]["status"] == "off"
+        assert not (tmp_path / "model.json").exists()
+
+
+def test_first_cloud_save_requires_personal_key_and_never_imports_other_installations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = SettingsStore(tmp_path / "other-install" / "model.json")
+    other.save(settings())
+    monkeypatch.setenv("DEEPSEEK_API_KEY", SECRET)
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+
+    def forbidden(_: ModelClient) -> dict[str, Any]:
+        raise AssertionError("no key must be rejected before contacting a model provider")
+
+    monkeypatch.setattr(ModelClient, "catalog", forbidden)
+    own_path = tmp_path / "new-install"
+    with TestClient(create_app(own_path), base_url="http://127.0.0.1:18421") as client:
+        response = client.post("/api/creator/model-settings", headers=HEADERS, json={
+            "provider": "deepseek", "model": "deepseek-flash", "api_key": "",
+        })
+        assert response.status_code == 422
+        assert "你自己的 API Key" in response.json()["detail"]
+        assert SECRET not in response.text
+        assert not (own_path / "model.json").exists()
+        assert client.get("/api/creator/model-settings").json()["has_api_key"] is False
+
+
+def test_save_keeps_only_same_endpoint_key_and_preserves_configuration_on_cross_address_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[ModelSettings] = []
+
+    def catalog(client: ModelClient) -> dict[str, Any]:
+        seen.append(client.settings)
+        return {"ok": True, "models": [{"id": "test-model", "name": "Synthetic"}]}
+
+    monkeypatch.setattr(ModelClient, "catalog", catalog)
+    app = create_app(tmp_path)
+    store = app.state.research_service.settings
+    store.save(settings(auto_analyze=False))
+    original = store.path.read_bytes()
+    with TestClient(app, base_url="http://127.0.0.1:18421") as client:
+        rejected = client.post("/api/creator/model-settings", headers=HEADERS, json={
+            "provider": "openai_compatible", "model": "test-model",
+            "base_url": "https://different.example/v1", "api_key": "",
+        })
+        assert rejected.status_code == 422
+        assert store.path.read_bytes() == original
+        assert seen == []
+        saved = client.post("/api/creator/model-settings", headers=HEADERS, json={
+            "provider": "openai_compatible", "model": "test-model",
+            "base_url": "https://model.example/v1", "api_key": "", "auto_analyze": False,
+        })
+        assert saved.status_code == 200
+        assert saved.json()["settings_saved"] is True
+        assert seen[0].api_key.get_secret_value() == SECRET
+        assert SECRET not in saved.text
+
+
+def test_ollama_save_still_requires_explicit_model_but_not_a_cloud_api_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ModelClient, "catalog", lambda _: {
+        "ok": True, "models": [{"id": "local-selected", "name": "Synthetic local model"}],
+    })
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1:18421") as client:
+        response = client.post("/api/creator/model-settings", headers=HEADERS, json={
+            "provider": "ollama", "model": "local-selected", "auto_analyze": False,
+        })
+        assert response.status_code == 200
+        public = response.json()
+        assert public["settings_saved"] is True
+        assert public["base_url"] == "http://127.0.0.1:11434/v1"
+        assert public["model"] == "local-selected"
+        assert public["has_api_key"] is False
+
+
+def test_corrupt_saved_file_does_not_appear_as_a_selected_model_or_leak_its_contents(
+    tmp_path: Path,
+) -> None:
+    store = SettingsStore(tmp_path / "model.json")
+    store.path.write_text("invalid " + SECRET)
+    public = store.public()
+    assert public["settings_saved"] is False
+    assert public["configured"] is False
+    assert public["has_api_key"] is False
+    assert public["settings_error"]
+    assert SECRET not in json.dumps(public)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1:18421") as client:
+        response = client.get("/api/creator/model-settings")
+        assert response.status_code == 200
+        assert response.json()["settings_saved"] is False
+        assert response.json()["automation"]["status"] == "off"
+        assert SECRET not in response.text

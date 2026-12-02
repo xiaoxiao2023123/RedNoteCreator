@@ -2,6 +2,6 @@
   "name": "rednote-creator-ui-tests",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node scripts/check_performance.cjs", "test:ui": "node scripts/check_ui.cjs" },
+  "scripts": { "test": "node scripts/check_performance.cjs && node scripts/check_research.cjs", "test:ui": "node scripts/check_ui.cjs" },
   "devDependencies": { "playwright": "^1.58.0" }
 }

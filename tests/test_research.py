@@ -17,24 +17,76 @@ from rednote_creator import activity
 from rednote_creator.database import Database
 from rednote_creator.llm import ModelClient, ModelError, ModelSettings, SettingsStore
 from rednote_creator.research import ResearchBusy, ResearchService
-from rednote_creator.research_schema import latest_source_id, validate_report
+from rednote_creator.research_schema import (
+    latest_source_ids,
+    validate_report,
+    validation_diagnostics,
+)
 from rednote_creator.service import CreatorService
 
 
 def valid_report(posts: list[dict[str, Any]]) -> dict[str, Any]:
     own = [post for post in posts if post["role"] == "own"]
     peers = {post["creator_id"]: post for post in posts if post["role"] == "peer"}
-    latest = next(post for post in own if post["source_id"] == latest_source_id(posts))
+
+    def evidence(post: dict[str, Any]) -> list[dict[str, str]]:
+        return [{"source_id": post["source_id"], "quote": post.get("body") or post["title"]}]
 
     def action(post: dict[str, Any]) -> dict[str, Any]:
         return {
             "action": "补充一个可验证例子",
             "reason": "让读者能复现操作",
-            "evidence": [{"source_id": post["source_id"], "quote": post["title"]}],
+            "evidence": evidence(post),
         }
 
+    def revision(post: dict[str, Any]) -> dict[str, Any]:
+        peer = next((p for p in peers.values() if p.get("body")), None)
+        example = (
+            {
+                "creator_id": peer["creator_id"],
+                "source_id": peer["source_id"],
+                "quote": peer["body"],
+                "practice": "先提出问题再展示验证步骤",
+                "advantage": "读者容易核对方法是否适用",
+            }
+            if peer
+            else None
+        )
+        return {
+            "source_id": post["source_id"],
+            "diagnosis": "可以补充结果验证",
+            "changes": [
+                {
+                    **action(post),
+                    "peer_example": example,
+                    "benefit": "读者更容易检查结果",
+                    "validation": "观察具体复现问题",
+                }
+            ],
+            "title_options": ["怎样验证输出", "一次流程实验"],
+            "opening": "从遇到的问题开始",
+            "outline": ["问题", "验证步骤"],
+            "closing": "邀请读者分享遇到的问题",
+            "audience": [
+                {
+                    "segment": "希望复现操作的人",
+                    "reason": "稿件给出操作流程",
+                    "validation": "观察评论中的复现问题",
+                }
+            ],
+            "experiment": "发布一个复现实例",
+        }
+
+    indexed = {p["source_id"]: p for p in posts}
     return {
-        "positioning": {"summary": "围绕工具实践展开", "evidence": action(own[0])["evidence"]},
+        "positioning": {
+            "summary": "围绕个人工具实践展开",
+            "identity": "个人实践记录者",
+            "readers": "希望理解操作过程的读者",
+            "distinctive_value": "记录实际验证步骤",
+            "mainline": "从问题到验证的个人过程",
+            "evidence": evidence(own[0]),
+        },
         "own_content": [
             {
                 "source_id": post["source_id"],
@@ -48,6 +100,9 @@ def valid_report(posts: list[dict[str, Any]]) -> dict[str, Any]:
         "peers": [
             {
                 "creator_id": creator_id,
+                "relation": "writing_reference",
+                "selection_reason": "可参考验证步骤的写法，不能凭共同AI主题确认同定位",
+                "selection_evidence": evidence(own[0]) + evidence(post),
                 "summary": "提供操作示范",
                 "similarities": ["讨论工具实践"],
                 "differences": ["示范不同流程"],
@@ -56,23 +111,7 @@ def valid_report(posts: list[dict[str, Any]]) -> dict[str, Any]:
             }
             for creator_id, post in peers.items()
         ],
-        "latest": {
-            "source_id": latest["source_id"],
-            "diagnosis": "可以补充结果验证",
-            "changes": [action(latest)],
-            "title_options": ["怎样验证输出", "一次流程实验"],
-            "opening": "从遇到的问题开始",
-            "outline": ["问题", "验证步骤"],
-            "closing": "邀请读者分享遇到的问题",
-            "audience": [
-                {
-                    "segment": "希望复现操作的人",
-                    "reason": "稿件给出操作流程",
-                    "validation": "观察评论中的复现问题",
-                }
-            ],
-            "experiment": "发布一个复现实例",
-        },
+        "revisions": [revision(indexed[source]) for source in latest_source_ids(posts)],
         "limitations": ["仅基于所选文本样本"],
     }
 
@@ -171,7 +210,7 @@ def test_valid_schema_requires_exact_quotes_source_ids_and_authors(
     item["peers"][0]["creator_id"] = "invented-author"
     invalid.append(item)
     item = deepcopy(report)
-    item["latest"]["source_id"] = peer["source_id"]
+    item["revisions"][0]["source_id"] = peer["source_id"]
     invalid.append(item)
     item = deepcopy(report)
     item["own_content"][1] = deepcopy(item["own_content"][0])
@@ -210,7 +249,8 @@ def test_prepare_is_idempotent_skips_read_notes_and_uses_only_selected_details(
 
 @pytest.mark.parametrize("include_detail_flag", [False, True])
 def test_card_summaries_are_not_verified_bodies_and_all_need_detail_reads(
-    research: ResearchService, include_detail_flag: bool,
+    research: ResearchService,
+    include_detail_flag: bool,
 ) -> None:
     sample = research.sample()
     posts = []
@@ -235,9 +275,7 @@ def test_card_summaries_are_not_verified_bodies_and_all_need_detail_reads(
     rows = research.db.conn.execute(
         "SELECT payload_json FROM xhs_tasks WHERE type='detail'"
     ).fetchall()
-    assert {json.loads(row[0])["note_id"] for row in rows} == {
-        post["note_id"] for post in sample
-    }
+    assert {json.loads(row[0])["note_id"] for row in rows} == {post["note_id"] for post in sample}
 
 
 def test_prepare_respects_daily_detail_budget(research: ResearchService) -> None:
@@ -356,6 +394,88 @@ def test_invalid_model_quotes_fail_without_persisting_report(
     assert job["status"] == "failed"
     assert job["report"] is None
     assert "原文引用校验" in job["error"]
+    assert job["validation_errors"] == [
+        {
+            "loc": ["positioning", "evidence", 0, "quote"],
+            "type": "quote_mismatch",
+        }
+    ]
+    assert "模型虚构的句子" not in json.dumps(job, ensure_ascii=False)
+
+
+def test_schema_diagnostics_persist_only_safe_paths_and_types(
+    research: ResearchService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fill_bodies(research)
+
+    def invalid(
+        _: ModelClient,
+        system: str,
+        pack: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, int]]:
+        report = valid_report(pack["posts"])
+        report["own_content"][0]["strength"] = {"private-input": "synthetic-sensitive-text"}
+        report["private-model-field"] = "synthetic-sensitive-extra"
+        return report, {"completion_tokens": 123}
+
+    monkeypatch.setattr(ModelClient, "generate", invalid)
+    job = wait_job(research, research.start()["id"])
+    assert job["status"] == "failed"
+    assert job["report"] is None
+    assert job["usage"]["completion_tokens"] == 123
+    assert job["validation_errors"] == [
+        {"loc": ["own_content", 0, "strength"], "type": "string_type"},
+        {"loc": ["<field>"], "type": "extra_forbidden"},
+    ]
+    saved = research.db.conn.execute(
+        "SELECT data_json FROM research_jobs WHERE id=?", (job["id"],)
+    ).fetchone()[0]
+    assert "private-" not in saved
+    assert "synthetic-sensitive" not in saved
+    assert "input" not in json.dumps(job["validation_errors"])
+
+
+def test_validation_diagnostics_are_bounded_and_unknown_errors_are_redacted(
+    research: ResearchService,
+) -> None:
+    fill_bodies(research)
+    posts = research.pack(research.sample())["posts"]
+    raw = valid_report(posts)
+    raw.update({f"secret-field-{index}": "private-text" for index in range(40)})
+    with pytest.raises(ValueError) as failure:
+        validate_report(raw, posts)
+    diagnostics = validation_diagnostics(failure.value)
+    assert len(diagnostics) == 20
+    assert all(item == {"loc": ["<field>"], "type": "extra_forbidden"} for item in diagnostics)
+    assert validation_diagnostics(ValueError("synthetic-private-failure")) == [
+        {"loc": [], "type": "invalid_report"},
+    ]
+
+
+def test_successful_revalidation_clears_earlier_failure_metadata(
+    research: ResearchService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fill_bodies(research)
+    monkeypatch.setattr(ModelClient, "generate", lambda self, system, pack: ({}, {}))
+    job = wait_job(research, research.start()["id"])
+    assert job["validation_errors"]
+    assert job["error"]
+    monkeypatch.setattr(
+        ModelClient,
+        "generate",
+        lambda self, system, pack: (
+            valid_report(pack["posts"]),
+            {"completion_tokens": 123},
+        ),
+    )
+    sample = research.sample()
+    research._run(job, research.settings.read(), research.pack(sample), sample)
+    completed = wait_job(research, job["id"])
+    assert completed["status"] == "complete"
+    assert completed["validation_errors"] == []
+    assert completed["error"] == ""
 
 
 def test_report_cache_is_owner_scoped_and_new_owner_does_not_see_old_report(
@@ -439,7 +559,7 @@ def test_prepared_sample_keeps_ids_and_order_when_detail_adds_dates_and_tags(
 ) -> None:
     research.prepare()
     before = research.sample()
-    identities = [(post["note_id"], post["source_id"], post["role"]) for post in before]
+    identities = {post["note_id"] for post in before}
     changed = before[1]
     research.creator.ingest(
         {
@@ -455,23 +575,24 @@ def test_prepared_sample_keeps_ids_and_order_when_detail_adds_dates_and_tags(
         }
     )
     after = research.sample()
-    assert [(post["note_id"], post["source_id"], post["role"]) for post in after] == identities
+    assert {post["note_id"] for post in after} == identities
+    assert after[0]["note_id"] == changed["note_id"]
     enriched = next(post for post in after if post["note_id"] == changed["note_id"])
     assert enriched["tags"] == ["旅行", "摄影"]
     assert enriched["published_at"].startswith("2025-12-01")
     assert enriched["body"] == "补读后得到的完整文字内容。"
     assert enriched["detail_read"] is True
     pack = research.pack(after)
-    assert pack["latest_source_id"] == changed["source_id"]
-    assert pack["latest_source_id"] != after[0]["source_id"]
+    assert pack["latest_source_id"] == after[0]["source_id"]
+    assert pack["revision_source_ids"] == [p["source_id"] for p in after[:2]]
     report = valid_report(pack["posts"])
-    assert validate_report(report, pack["posts"])["latest"]["source_id"] == changed["source_id"]
-    report["latest"]["source_id"] = after[0]["source_id"]
-    with pytest.raises(ValueError, match="Latest work"):
+    assert validate_report(report, pack["posts"])["latest"]["source_id"] == after[0]["source_id"]
+    report["revisions"][0]["source_id"] = after[2]["source_id"]
+    with pytest.raises(ValueError, match="latest known works"):
         validate_report(report, pack["posts"])
 
 
-def test_new_work_only_enters_frozen_sample_after_explicit_reselection(
+def test_new_work_enters_frozen_sample_and_updates_revision_targets_without_reselection(
     research: ResearchService,
 ) -> None:
     research.select("representative")
@@ -490,7 +611,10 @@ def test_new_work_only_enters_frozen_sample_after_explicit_reselection(
             ]
         }
     )
-    assert [post["note_id"] for post in research.sample()] == previous
+    sampled = research.sample()
+    assert sampled[0]["note_id"] == "new-publication"
+    assert previous[2] in {p["note_id"] for p in sampled}
+    assert len(sampled) <= 7
     state = research.select("representative")
     assert state["sample"][0]["note_id"] == "new-publication"
     assert state["sample"][0]["source_id"] == "S1"
@@ -539,7 +663,8 @@ def test_running_job_remains_visible_and_not_resubmitted_when_body_changes(
 
 
 def test_frozen_sample_discards_unknown_and_stale_peers_from_model_pack(
-    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+    research: ResearchService,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fill_bodies(research)
     research.select("representative")
@@ -547,16 +672,26 @@ def test_frozen_sample_discards_unknown_and_stale_peers_from_model_pack(
     monkeypatch.setattr(activity, "current_time", lambda: datetime(2025, 3, 1, tzinfo=UTC))
     # A frozen old selection is not an exemption from the publication window.
     assert all(post["role"] == "own" for post in research.pack(research.sample())["posts"])
-    research.creator.ingest({"posts": [{
-        "note_id": "unknown-peer", "creator_id": "unknown", "title": "AI检索示例",
-        "body": "已经读取正文但页面未提供日期。", "detail_read": True,
-    }]})
+    research.creator.ingest(
+        {
+            "posts": [
+                {
+                    "note_id": "unknown-peer",
+                    "creator_id": "unknown",
+                    "title": "AI检索示例",
+                    "body": "已经读取正文但页面未提供日期。",
+                    "detail_read": True,
+                }
+            ]
+        }
+    )
     research.include_active_peers()
     assert all(post["role"] == "own" for post in research.pack(research.sample())["posts"])
 
 
 def test_own_only_report_is_allowed_and_discloses_missing_recent_peers(
-    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+    research: ResearchService,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fill_bodies(research)
     monkeypatch.setattr(activity, "current_time", lambda: datetime(2025, 3, 1, tzinfo=UTC))
@@ -579,18 +714,28 @@ def test_own_only_report_is_allowed_and_discloses_missing_recent_peers(
 
 
 def test_newly_verified_active_peer_can_fill_frozen_own_only_sample(
-    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+    research: ResearchService,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fill_bodies(research)
     monkeypatch.setattr(activity, "current_time", lambda: datetime(2025, 3, 1, tzinfo=UTC))
     research.select("representative")
     previous = [post["note_id"] for post in research.sample()]
     assert all(post["role"] == "own" for post in research.sample())
-    research.creator.ingest({"posts": [{
-        "note_id": "new-peer", "creator_id": "recent-peer", "title": "AI检索验证",
-        "body": "先给出操作步骤，再核对输出。", "detail_read": True,
-        "published_at": "2025-02-28T00:00:00Z",
-    }]})
+    research.creator.ingest(
+        {
+            "posts": [
+                {
+                    "note_id": "new-peer",
+                    "creator_id": "recent-peer",
+                    "title": "AI检索验证",
+                    "body": "先给出操作步骤，再核对输出。",
+                    "detail_read": True,
+                    "published_at": "2025-02-28T00:00:00Z",
+                }
+            ]
+        }
+    )
     research.include_active_peers()
     selected = research.sample()
     assert [post["note_id"] for post in selected if post["role"] == "own"] == previous
@@ -607,14 +752,288 @@ def test_filling_one_remaining_peer_slot_never_admits_two_new_accounts(
     research.select("representative")
     existing = research.sample()
     assert [p["creator_id"] for p in existing if p["role"] == "peer"] == ["peer"]
-    research.creator.ingest({"posts": [{
-        "note_id": f"{creator}-note", "creator_id": creator, "title": "AI检索验证",
-        "body": "先给出操作步骤，再核对输出。", "detail_read": True,
-        "published_at": "2025-01-14T00:00:00Z",
-    } for creator in ["aaa", "bbb"]]})
+    research.creator.ingest(
+        {
+            "posts": [
+                {
+                    "note_id": f"{creator}-note",
+                    "creator_id": creator,
+                    "title": "AI检索验证",
+                    "body": "先给出操作步骤，再核对输出。",
+                    "detail_read": True,
+                    "published_at": "2025-01-14T00:00:00Z",
+                }
+                for creator in ["aaa", "bbb"]
+            ]
+        }
+    )
     research.include_active_peers()
     selected = research.sample()
     assert {p["creator_id"] for p in selected if p["role"] == "peer"} == {"peer", "aaa"}
     assert [p["note_id"] for p in selected if p["role"] == "own"] == [
         p["note_id"] for p in existing if p["role"] == "own"
     ]
+
+
+def test_new_report_limits_revision_scope_and_actions(research: ResearchService) -> None:
+    fill_bodies(research)
+    pack = research.pack(research.sample())
+    raw = valid_report(pack["posts"])
+    assert pack["prompt_version"] == "6"
+    assert len(raw["revisions"]) == 2
+    assert [r["source_id"] for r in raw["revisions"]] == pack["revision_source_ids"]
+    wrong = deepcopy(raw)
+    wrong["revisions"][1]["source_id"] = pack["posts"][2]["source_id"]
+    with pytest.raises(ValueError, match="latest known works"):
+        validate_report(wrong, pack["posts"], pack["revision_source_ids"])
+    wrong = deepcopy(raw)
+    wrong["revisions"][0]["changes"] *= 4
+    with pytest.raises(ValueError):
+        validate_report(wrong, pack["posts"])
+    wrong = deepcopy(raw)
+    wrong["revisions"][0]["changes"][0]["evidence"] = [
+        {"source_id": pack["posts"][1]["source_id"], "quote": pack["posts"][1]["body"]}
+    ]
+    with pytest.raises(ValueError, match="misplaced"):
+        validate_report(wrong, pack["posts"])
+
+
+def test_positioning_rejects_source_inventory_adjacent_to_chinese(
+    research: ResearchService,
+) -> None:
+    fill_bodies(research)
+    posts = research.pack(research.sample())["posts"]
+    raw = valid_report(posts)
+    for text in ["S3把一天的经历串起来", "从S1看技术，再从S2看生活"]:
+        raw["positioning"]["summary"] = text
+        with pytest.raises(ValueError, match="synthesize"):
+            validate_report(raw, posts)
+
+
+def test_peer_relation_cannot_be_proven_from_shared_titles_only(research: ResearchService) -> None:
+    fill_bodies(research)
+    posts = research.pack(research.sample())["posts"]
+    raw = valid_report(posts)
+    own, peer = posts[0], next(p for p in posts if p["role"] == "peer")
+    raw["peers"][0]["relation"] = "same_position"
+    raw["peers"][0]["selection_evidence"] = [
+        {"source_id": p["source_id"], "quote": p["title"]} for p in (own, peer)
+    ]
+    with pytest.raises(ValueError, match="Shared titles"):
+        validate_report(raw, posts)
+    raw["peers"][0]["selection_evidence"] = [
+        {"source_id": p["source_id"], "quote": p["body"]} for p in (own, peer)
+    ]
+    assert validate_report(raw, posts)["peers"][0]["relation"] == "same_position"
+    raw["peers"][0]["relation"] = "not_comparable"
+    with pytest.raises(ValueError, match="Non-comparable"):
+        validate_report(raw, posts)
+    raw["peers"][0]["learn"] = []
+    with pytest.raises(ValueError, match="learning example"):
+        validate_report(raw, posts)
+    for revision in raw["revisions"]:
+        for change in revision["changes"]:
+            change["peer_example"] = None
+    assert validate_report(raw, posts)["peers"][0]["learn"] == []
+
+
+def test_revision_peer_example_needs_that_peers_actual_body(research: ResearchService) -> None:
+    fill_bodies(research)
+    posts = research.pack(research.sample())["posts"]
+    raw = valid_report(posts)
+    example = raw["revisions"][0]["changes"][0]["peer_example"]
+    assert example is not None
+    example["quote"] = "没有出现在同行原文中的方法"
+    with pytest.raises(ValueError, match="Peer example"):
+        validate_report(raw, posts)
+    raw = valid_report(posts)
+    example = raw["revisions"][0]["changes"][0]["peer_example"]
+    example["source_id"] = posts[0]["source_id"]
+    example["creator_id"] = posts[0]["creator_id"]
+    with pytest.raises(ValueError, match="Peer example"):
+        validate_report(raw, posts)
+
+
+def test_latest_two_missing_detail_blocks_ready_even_with_representative_bodies(
+    research: ResearchService,
+) -> None:
+    fill_bodies(research)
+    research.select("representative")
+    stale_sample = research.sample()
+    assert research.state()["ready"]
+    research.creator.ingest(
+        {
+            "posts": [
+                {
+                    "note_id": "brand-new",
+                    "creator_id": "owner",
+                    "title": "个人日记",
+                    "published_at": "2025-01-14T00:00:00Z",
+                    "url": "https://www.xiaohongshu.com/explore/brand-new",
+                }
+            ]
+        }
+    )
+    state = research.state()
+    assert state["sample"][0]["note_id"] == "brand-new"
+    assert state["ready"] is False
+    assert len(state["sample"]) <= 7
+    with pytest.raises(ValueError, match="最新稿件"):
+        research.pack(stale_sample)
+
+
+def test_old_cached_report_stays_readable_but_is_explicitly_legacy_stale(
+    research: ResearchService,
+) -> None:
+    fill_bodies(research)
+    raw = valid_report(research.pack(research.sample())["posts"])
+    old = {"positioning": {"summary": "旧版定位", "evidence": []}, "latest": raw["revisions"][0]}
+    job = {"id": "legacy", "status": "complete", "report": old}
+    research.db.conn.execute(
+        "INSERT INTO research_jobs VALUES(?,?,?,?,?)",
+        ("legacy", "owner", "old-prompt-fingerprint", "complete", json.dumps(job)),
+    )
+    research.db.conn.commit()
+    state = research.state()
+    assert state["job"]["stale"] is True
+    report = state["job"]["report"]
+    assert report["legacy_format"] is True
+    assert len(report["revisions"]) == 1
+    assert report["positioning"]["summary"] == "旧版定位"
+    saved = json.loads(
+        research.db.conn.execute(
+            "SELECT data_json FROM research_jobs WHERE id='legacy'"
+        ).fetchone()[0]
+    )
+    assert "revisions" not in saved["report"]  # read adapter never rewrites source evidence
+
+
+def test_undated_samples_never_become_fake_latest_revisions(research: ResearchService) -> None:
+    fill_bodies(research)
+    posts = research.pack(research.sample())["posts"]
+    for post in posts:
+        if post["role"] == "own":
+            post["published_at"] = None
+    raw = valid_report(posts)
+    assert raw["revisions"] == []
+    assert validate_report(raw, posts)["latest"] is None
+
+
+def test_concise_report_rejects_overlong_analysis_fields(research: ResearchService) -> None:
+    fill_bodies(research)
+    posts = research.pack(research.sample())["posts"]
+    raw = valid_report(posts)
+    fields = [
+        (raw["own_content"][0], field, 100)
+        for field in ("main_point", "structure", "strength", "weakness")
+    ]
+    fields.extend(
+        [
+            (raw["peers"][0], "summary", 160),
+            (raw["revisions"][0], "diagnosis", 160),
+            (raw["revisions"][0], "opening", 200),
+            (raw["revisions"][0], "closing", 120),
+            (raw["revisions"][0], "experiment", 120),
+        ]
+    )
+    change = raw["revisions"][0]["changes"][0]
+    fields.extend((change, field, 160) for field in ("action", "reason"))
+    fields.extend((change, field, 120) for field in ("benefit", "validation"))
+    fields.extend((change["peer_example"], field, 120) for field in ("practice", "advantage"))
+    for target, field, limit in fields:
+        previous = target[field]
+        target[field] = "字" * limit
+        validate_report(raw, posts)
+        target[field] += "字"
+        with pytest.raises(ValueError, match="too_long"):
+            validate_report(raw, posts)
+        target[field] = previous
+
+
+def test_concise_report_limits_peer_and_rewrite_lists(research: ResearchService) -> None:
+    fill_bodies(research)
+    posts = research.pack(research.sample())["posts"]
+    raw = valid_report(posts)
+    peer, revision = raw["peers"][0], raw["revisions"][0]
+    fields = [
+        (peer, "similarities", 2),
+        (peer, "differences", 2),
+        (peer, "learn", 2),
+        (revision, "title_options", 2),
+        (revision, "outline", 4),
+        (revision, "audience", 1),
+    ]
+    for target, field, limit in fields:
+        previous = target[field]
+        target[field] = [previous[0]] * limit
+        validate_report(raw, posts)
+        target[field].append(previous[0])
+        with pytest.raises(ValueError, match="too_long"):
+            validate_report(raw, posts)
+        target[field] = previous
+
+
+def test_peer_learning_accepts_bounded_benefit_and_validation_without_weakening_evidence(
+    research: ResearchService,
+) -> None:
+    fill_bodies(research)
+    posts = research.pack(research.sample())["posts"]
+    raw = valid_report(posts)
+    action = raw["peers"][0]["learn"][0]
+    action.update(benefit="读者可以核对每一步的结果", validation="观察读者是否能复现")
+    result = validate_report(raw, posts)
+    assert result["peers"][0]["learn"][0]["benefit"] == action["benefit"]
+    assert result["peers"][0]["learn"][0]["validation"] == action["validation"]
+    action["benefit"] = "字" * 121
+    with pytest.raises(ValueError, match="too_long"):
+        validate_report(raw, posts)
+    action["benefit"] = None
+    action["validation"] = None
+    assert validate_report(raw, posts)["peers"][0]["learn"][0]["benefit"] is None
+    action["evidence"][0]["quote"] = "这是未提供的同行原文"
+    with pytest.raises(ValueError, match="Quote not present"):
+        validate_report(raw, posts)
+
+
+def test_peer_learning_accepts_bilateral_quotes_but_requires_the_selected_peer(
+    research: ResearchService,
+) -> None:
+    fill_bodies(research)
+    posts = research.pack(research.sample())["posts"]
+    peer = next(post for post in posts if post["role"] == "peer")
+    posts.append({**peer, "creator_id": "other-peer", "source_id": "S99"})
+    raw = valid_report(posts)
+    learning = raw["peers"][0]["learn"][0]
+    own_quote = {"source_id": posts[0]["source_id"], "quote": posts[0]["body"]}
+    peer_quote = learning["evidence"][0]
+    learning["evidence"] = [own_quote, peer_quote]
+    assert validate_report(raw, posts)["peers"][0]["learn"][0]["evidence"] == [
+        own_quote,
+        peer_quote,
+    ]
+    learning["evidence"] = [own_quote]
+    with pytest.raises(ValueError, match="selected peer"):
+        validate_report(raw, posts)
+    learning["evidence"] = [peer_quote, {"source_id": "S99", "quote": peer["body"]}]
+    with pytest.raises(ValueError, match="misplaced source"):
+        validate_report(raw, posts)
+
+
+def test_previous_focused_report_is_legacy_after_prompt_upgrade(research: ResearchService) -> None:
+    fill_bodies(research)
+    pack = research.pack(research.sample())
+    previous = {**pack, "prompt_version": "5"}
+    report = {**valid_report(pack["posts"]), "prompt_version": "5"}
+    job = {"id": "version-five", "status": "complete", "report": report, "prompt_version": "5"}
+    old_key = research._fingerprint(previous, research.settings.read())
+    assert old_key != research._fingerprint(pack, research.settings.read())
+    research.db.conn.execute(
+        "INSERT INTO research_jobs VALUES(?,?,?,?,?)",
+        ("version-five", "owner", old_key, "complete", json.dumps(job)),
+    )
+    research.db.conn.commit()
+    state = research.state()
+    assert state["prompt_version"] == "6"
+    assert state["job"]["stale"] is True
+    assert state["job"]["report"]["legacy_format"] is True
+    assert len(state["job"]["report"]["revisions"]) == 2

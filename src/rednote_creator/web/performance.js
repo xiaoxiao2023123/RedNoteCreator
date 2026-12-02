@@ -104,7 +104,6 @@ function renderPost() {
     });
     target.append(detail);
   }
-  if (items(post.advice).length) { const advice = node('div', '', 'group'); advice.append(node('h3', '这篇稿件可做的调整')); const list = node('div'); renderAdvice(post.advice, list); advice.append(list); target.append(advice); }
 }
 function renderConversions(target, horizon) {
   const conversion = report?.conversion || {};

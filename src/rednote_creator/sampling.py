@@ -45,7 +45,8 @@ def _overlap(left: set[str], right: set[str]) -> float:
     return len(left & right) / len(left | right) if left and right else 0.0
 
 
-def _select(posts: list[dict[str, Any]], limit: int, strategy: str) -> list[dict[str, Any]]:
+def _select(posts: list[dict[str, Any]], limit: int, strategy: str,
+            required_ids: list[str] | None = None) -> list[dict[str, Any]]:
     # Known times precede unknown times; IDs break ties without depending on
     # arrival order or on subsequently collected body/detail fields.
     ordered = sorted(
@@ -60,8 +61,9 @@ def _select(posts: list[dict[str, Any]], limit: int, strategy: str) -> list[dict
     times = [_time(post) for post in ordered]
     known = [time for time in times if time is not None]
     span = max(known) - min(known) if known else 0
-    chosen: list[int] = []
-    remaining = list(range(len(ordered)))
+    chosen = [index for note_id in (required_ids or [])
+              for index, post in enumerate(ordered) if post.get("note_id") == note_id][:limit]
+    remaining = [index for index in range(len(ordered)) if index not in chosen]
     while remaining and len(chosen) < limit:
         eligible = []
         for index in remaining:
@@ -107,6 +109,16 @@ def _select(posts: list[dict[str, Any]], limit: int, strategy: str) -> list[dict
     return [ordered[index] for index in chosen]
 
 
+def latest_own_posts(posts: list[dict[str, Any]], limit: int = 2) -> list[dict[str, Any]]:
+    """Known publication dates only; near-duplicate titles never remove revision targets."""
+    dated = sorted((p for p in posts if _time(p) is not None),
+                   key=lambda p: (-(_time(p) or 0), str(p.get("note_id", ""))))
+    unique: dict[str, dict[str, Any]] = {}
+    for post in dated:
+        unique.setdefault(str(post["note_id"]), post)
+    return list(unique.values())[:limit]
+
+
 def sample_posts(
     owner: dict[str, Any] | None,
     own: list[dict[str, Any]],
@@ -116,8 +128,8 @@ def sample_posts(
 ) -> list[dict[str, Any]]:
     """Copy up to three own notes and two notes from each of two related peers.
 
-    The newest known own note is always first. Representative mode then favors
-    title/tag and time diversity; recent mode retains chronological priority.
+    The newest two known own notes are always first, even with similar titles.
+    The remaining own slot favors diversity or recency; bodies never drive selection.
     Peers require a known publication in the preceding 30 days. Ranking uses
     body-free views; weak title matches remain explicitly weak candidates.
     """
@@ -134,7 +146,8 @@ def sample_posts(
         )
         result.append(copied)
 
-    for post in _select(own, 3, strategy):
+    required = [post["note_id"] for post in latest_own_posts(own)]
+    for post in _select(own, 3, strategy, required):
         append(post, "own", (owner or {}).get("display_name", ""))
     own_ids = {post.get("creator_id") for post in own} | {(owner or {}).get("creator_id")}
     eligible_peers = {

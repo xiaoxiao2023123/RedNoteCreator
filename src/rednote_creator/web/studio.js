@@ -5,7 +5,8 @@ import "./performance.js";
 
 const $ = (id) => document.getElementById(id);
 let displayedOwnerId = null;
-let refreshing = false;
+let stateGeneration = 0;
+let refreshingGeneration = null;
 let currentState = null;
 
 function node(tag, text = "", className = "") {
@@ -212,12 +213,20 @@ function render(data) {
 }
 
 async function refresh({ quiet = false } = {}) {
-  if (refreshing) return;
-  refreshing = true;
+  const generation = stateGeneration;
+  if (refreshingGeneration === generation) return;
+  refreshingGeneration = generation;
   $("refresh").disabled = true;
-  try { render(await api("/state")); return true; }
-  catch (error) { $("connection").textContent = "连接待恢复"; if (!quiet) notice(describeError(error), true); return false; }
-  finally { refreshing = false; $("refresh").disabled = false; }
+  try {
+    const data = await api("/state");
+    if (generation !== stateGeneration) return false;
+    render(data); return true;
+  }
+  catch (error) {
+    if (generation === stateGeneration) { $("connection").textContent = "连接待恢复"; if (!quiet) notice(describeError(error), true); }
+    return false;
+  }
+  finally { if (refreshingGeneration === generation) { refreshingGeneration = null; $("refresh").disabled = false; } }
 }
 
 function submit(formId, handler) {
@@ -233,7 +242,12 @@ function submit(formId, handler) {
 
 submit("setup-form", async () => {
   const payload = ownerFromForm({ profileUrl: $("profile-url").value, displayName: $("display-name").value, bio: $("bio").value, goal: $("goal").value });
-  render(await api("/setup", payload));
+  const data = await api("/setup", payload);
+  // The setup response is authoritative; reads started before it are obsolete.
+  stateGeneration += 1;
+  refreshingGeneration = null;
+  $("refresh").disabled = false;
+  render(data);
   notice("账号已保存。请在已安装插件的浏览器中打开自己的主页与历史笔记，采集后这里会更新。");
 });
 submit("draft-form", async () => {

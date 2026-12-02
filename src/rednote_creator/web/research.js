@@ -1,16 +1,17 @@
 import { requestJson } from "./api.js";
 import { publicXhsUrl } from "./view-model.js";
+import { isLegacyReport, savedModelSelection, modelRequest } from "./research-view-model.js";
 
 const $ = (id) => document.getElementById(id);
 const DEFAULTS = [
-  { id: "deepseek", label: "DeepSeek", base_url: "https://api.deepseek.com", model: "deepseek-flash" },
-  { id: "openai_compatible", label: "OpenAI 兼容服务", base_url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { id: "ollama", label: "本地 Ollama", base_url: "http://localhost:11434/v1", model: "qwen3:8b" },
+  { id: "deepseek", label: "DeepSeek", base_url: "https://api.deepseek.com" },
+  { id: "openai_compatible", label: "OpenAI 兼容服务", base_url: "https://api.openai.com/v1" },
+  { id: "ollama", label: "本地 Ollama", base_url: "http://localhost:11434/v1" },
 ];
 let settings = null;
 let research = null;
 let dirty = false;
-let loading = false;
+let loadingGeneration = null;
 let submitting = false;
 let renderedJob = "";
 let ownerGeneration = 0;
@@ -59,7 +60,10 @@ function actions(items, sources) {
   const container = node("div");
   for (const item of rows(items)) {
     const card = node("article", "", "suggestion");
-    card.append(node("h3", item.action), node("p", item.reason), citations(item.evidence, sources));
+    card.append(node("h3", item.action), node("p", item.reason));
+    if (item.benefit) card.append(labeled("预期收益", item.benefit));
+    if (item.validation) card.append(labeled("如何验证", item.validation));
+    card.append(citations(item.evidence, sources));
     container.append(card);
   }
   return container;
@@ -70,54 +74,125 @@ function block(title) {
   return section;
 }
 
-function renderReport(report, job) {
-  // URLs come only from the server's source manifest, never from model prose.
-  const sources = new Map(rows(report.sources).map((source) => [source.source_id, source]));
+function disclosure(title) {
+  const section = node("details", "", "group");
+  section.append(node("summary", title));
+  return section;
+}
+function evidenceDetails(items, sources, title = "查看原文依据") {
+  const section = disclosure(title);
+  section.append(citations(items, sources));
+  return section;
+}
+function labeled(label, text, className = "") {
+  const paragraph = node("p", "", className);
+  paragraph.append(node("strong", `${label}：`), node("span", text || "未提供"));
+  return paragraph;
+}
+function peerName(peer, sources) {
+  const evidence = rows(peer.selection_evidence).find((item) => sources.get(item.source_id)?.role === "peer") || rows(peer.learn).flatMap((item) => rows(item.evidence))[0];
+  return sources.get(evidence?.source_id)?.creator_name || peer.creator_id;
+}
+function peerCard(peer, sources) {
+  const relations = { same_position: "定位相近", writing_reference: "仅作写法参照", not_comparable: "不宜直接比较" };
+  const card = node("article", "", "research-work");
+  card.append(node("h4", peerName(peer, sources)), node("span", relations[peer.relation] || "可比范围待核实", "chip"), labeled(peer.relation === "not_comparable" ? "未入选原因" : "入选理由", peer.selection_reason), node("p", peer.summary));
+  const detail = disclosure("查看共同点、差异与原文依据");
+  detail.append(node("h4", "与你的共同点"), list(peer.similarities), node("h4", "与你的区别"), list(peer.differences), citations(peer.selection_evidence, sources), node("h4", "可以借鉴的做法"), actions(peer.learn, sources), labeled("信息来源线索", peer.sources || "未提供可核实的来源", "muted"));
+  card.append(detail);
+  return card;
+}
+function revisionCard(revision, sources, index) {
+  const card = node("article", "", "research-work research-revision");
+  const source = sources.get(revision.source_id);
+  card.append(node("h4", `最近第 ${index + 1} 篇`), sourceLink(source), node("p", revision.diagnosis));
+  for (const [number, change] of rows(revision.changes).entries()) {
+    const action = node("article", "", "suggestion research-change");
+    action.append(node("h4", `${number + 1}. ${change.action}`), labeled("为什么改", change.reason));
+    const peer = change.peer_example;
+    if (peer) {
+      const peerSource = sources.get(peer.source_id);
+      action.append(labeled("同行怎么做", `${peerSource?.creator_name || peer.creator_id}：${peer.practice}`), labeled("这样做的优势", peer.advantage), evidenceDetails([peer], sources, "查看同行原文与作品"));
+    } else action.append(node("p", "同行参照：本次没有合适的同行原文依据，以下建议只依据自己的稿件。", "muted"));
+    action.append(labeled("对这篇的预期收益", change.benefit), labeled("如何验证", change.validation), evidenceDetails(change.evidence, sources, "查看本篇诊断依据"));
+    card.append(action);
+  }
+  const draft = disclosure("展开改写参考与发布实验");
+  draft.append(node("p", "以下改写为建议稿，不代表已经发生的真实经历；涉及个人经历或成果的内容，请核实并替换后使用。", "muted"));
+  draft.append(node("h4", "标题备选"), list(revision.title_options), node("h4", "开头建议稿"), node("p", revision.opening, "rewrite-text"), node("h4", "内容提纲"), list(revision.outline), node("h4", "结尾建议稿"), node("p", revision.closing, "rewrite-text"));
+  draft.append(node("h4", "受众假设与验证"), node("p", "以下是基于作品内容的受众假设，需用实际浏览和互动反馈验证。", "muted"));
+  for (const item of rows(revision.audience)) draft.append(node("h4", item.segment), node("p", item.reason), labeled("发布后验证", item.validation, "muted"));
+  draft.append(node("h4", "下一次发布的小实验"), node("p", revision.experiment));
+  card.append(draft);
+  return card;
+}
+function renderReport(report, job, currentVersion) {
   const output = $("research-report");
   output.replaceChildren();
+  if (isLegacyReport(report, job, currentVersion)) {
+    output.append(node("h3", "旧版报告，需要重新生成"), node("p", "旧报告采用逐篇解读，尚未按新版给出账号定位、同行入选理由和最近两篇的聚焦改稿。点击“重新分析”生成新版；查看此页不会重新调用模型。", "muted"));
+    return;
+  }
+  // URLs come only from the server's source manifest, never from model prose.
+  const sources = new Map(rows(report.sources).map((source) => [source.source_id, source]));
   const usage = report.usage || job.usage || {};
   const generated = report.generated_at ? new Date(report.generated_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "时间未提供";
   output.append(node("p", `本次报告：${modelLabel(report.model || job.model || "")} · ${generated}${usage.total_tokens != null ? ` · ${usage.total_tokens} tokens` : ""}`, "subtle"));
-  output.append(node("p", "结论仅针对本报告引用的来源作品；切换当前样本不会改写已经生成的报告。", "subtle"));
-  const position = block("从这些作品看，你的定位是什么");
-  position.append(node("p", report.positioning?.summary), citations(report.positioning?.evidence, sources));
-  output.append(position);
-  const own = block("逐篇看自己的作品");
-  for (const item of rows(report.own_content)) {
-    const card = node("article", "", "research-work");
-    card.append(sourceLink(sources.get(item.source_id)), node("p", `核心观点：${item.main_point || "未提供"}`), node("p", `内容结构：${item.structure || "未提供"}`), node("p", `可保留：${item.strength || "未提供"}`), node("p", `可改进：${item.weakness || "未提供"}`));
-    own.append(card);
-  }
-  output.append(own);
-  const peers = block("同行具体值得学什么");
-  if (!rows(report.peers).length) peers.append(node("p", "本次尚无近 30 天活跃同行的足够正文，先展示自己的作品分析；同行部分等待后续资料补齐。", "muted"));
-  for (const peer of rows(report.peers)) {
-    const firstEvidence = rows(peer.learn).flatMap((item) => rows(item.evidence))[0];
-    const name = sources.get(firstEvidence?.source_id)?.creator_name || peer.creator_id;
-    const card = node("article", "", "research-work");
-    card.append(node("h3", name), node("p", peer.summary), node("h4", "与你的共同点"), list(peer.similarities), node("h4", "与你的区别"), list(peer.differences), actions(peer.learn, sources), node("p", `信息来源线索：${peer.sources || "未提供可核实的来源"}`, "muted"));
-    peers.append(card);
+  const ownCount = [...sources.values()].filter((source) => source.role === "own").length;
+  output.append(node("p", `依据自己 ${ownCount} 篇、同行 ${sources.size - ownCount} 篇已采集作品的标题和可用正文；不含图片、音视频，也不代表全部历史。切换样本不会改写已有报告。`, "subtle"));
+
+  const peers = block("这些同行为什么入选");
+  peers.classList.add("research-peers");
+  peers.append(node("p", "先按作品主题召回候选，并确认近 30 天有发布记录；再由模型阅读本次正文，比较创作者身份、表达形式和读者需求。仅有共同话题，不代表定位相近。", "subtle"));
+  const comparable = rows(report.peers).filter((peer) => ["same_position", "writing_reference"].includes(peer.relation));
+  const excluded = rows(report.peers).filter((peer) => !comparable.includes(peer));
+  if (!comparable.length) peers.append(node("p", "本次尚未找到适合对照的同行；已有候选不等于推荐账号。", "muted"));
+  else if (!comparable.some((peer) => peer.relation === "same_position")) peers.append(node("p", "本次尚未找到定位相近的账号，以下仅作写法参照。", "muted"));
+  for (const peer of comparable) peers.append(peerCard(peer, sources));
+  if (excluded.length) {
+    const rejected = disclosure(`未入选的候选及原因（${excluded.length}）`);
+    rejected.classList.add("research-excluded-peers");
+    for (const peer of excluded) rejected.append(peerCard(peer, sources));
+    peers.append(rejected);
   }
   output.append(peers);
-  const latest = report.latest;
-  if (latest) {
-    const section = block("本次重点稿件，具体怎么改");
-    section.append(sourceLink(sources.get(latest.source_id)), node("p", latest.diagnosis), actions(latest.changes, sources));
-    section.append(node("p", "以下改写为建议稿，不代表已经发生的真实经历；涉及个人经历或成果的内容，请核实并替换后使用。", "muted"));
-    section.append(node("h4", "标题备选"), list(latest.title_options), node("h4", "开头建议稿"), node("p", latest.opening, "rewrite-text"), node("h4", "内容提纲"), list(latest.outline), node("h4", "结尾建议稿"), node("p", latest.closing, "rewrite-text"));
-    section.append(node("h4", "受众假设与验证"), node("p", "以下是基于作品内容的受众假设，需用实际浏览和互动反馈验证。", "muted"));
-    for (const item of rows(latest.audience)) section.append(node("h3", item.segment), node("p", item.reason), node("p", `发布后验证：${item.validation}`, "muted"));
-    section.append(node("h4", "下一次发布的小实验"), node("p", latest.experiment));
-    output.append(section);
+
+  const position = block("你的账号定位");
+  position.classList.add("research-positioning");
+  const positioning = report.positioning || {};
+  position.append(node("p", positioning.summary, "research-position-summary"));
+  const facets = node("dl", "", "research-position-facets");
+  for (const [key, title] of [["identity", "创作者身份"], ["readers", "主要服务谁"], ["distinctive_value", "独特价值"], ["mainline", "内容主线"]]) {
+    const item = node("div");
+    item.append(node("dt", title), node("dd", positioning[key] || "证据不足，尚待确认"));
+    facets.append(item);
   }
-  const limits = block("这份报告的范围与不足");
-  limits.append(list(report.limitations));
-  const manifest = node("details", "", "group");
-  manifest.append(node("summary", `报告引用的 ${sources.size} 篇来源作品`));
+  position.append(facets, evidenceDetails(positioning.evidence, sources, "查看支撑定位的作品证据"));
+  output.append(position);
+
+  const revisions = block("最近两篇，优先改什么");
+  const latest = rows(report.revisions);
+  revisions.append(node("p", `已采集且发布时间可靠的最近 ${latest.length} 篇，每篇最多三条建议。`, "subtle"));
+  if (!latest.length) revisions.append(node("p", "尚无可确认发布时间的最近稿件，补充正文和日期后再生成改稿建议。", "muted"));
+  for (const [index, revision] of latest.entries()) revisions.append(revisionCard(revision, sources, index));
+  output.append(revisions);
+
+  if (rows(report.own_content).length) {
+    const own = disclosure("展开逐篇阅读依据");
+    own.classList.add("research-own-evidence");
+    for (const item of report.own_content) {
+      const card = node("article", "", "research-work");
+      card.append(sourceLink(sources.get(item.source_id)), labeled("核心观点", item.main_point), labeled("内容结构", item.structure), labeled("可保留", item.strength), labeled("可改进", item.weakness));
+      own.append(card);
+    }
+    output.append(own);
+  }
+  const limits = disclosure("报告范围与全部来源");
+  limits.append(list(report.limitations), node("h4", `引用的 ${sources.size} 篇来源作品`));
   for (const source of sources.values()) {
-    const row = node("p"); row.append(node("span", `${source.role === "own" ? "自己" : "同行"} · ${source.creator_name || ""} · `), sourceLink(source)); manifest.append(row);
+    const row = node("p"); row.append(node("span", `${source.role === "own" ? "自己" : "同行"} · ${source.creator_name || ""} · `), sourceLink(source)); limits.append(row);
   }
-  output.append(limits, manifest);
+  output.append(limits);
 }
 
 function modelLabel(id) {
@@ -139,7 +214,7 @@ function updateRunButton() {
   $("research-run").hidden = !settings?.configured || firstRoundPending;
   $("research-run").disabled = submitting || waitingModel || running || !research?.ready || !settings?.configured || dirty;
   $("research-run").textContent = waitingModel ? "等待其他分析完成" : running ? "模型分析进行中" : research?.job?.status === "failed" || automation?.status === "failed" ? "手动重试分析" : "重新分析";
-  const destination = settings ? modelLabel(settings.model) : "你保存的模型服务";
+  const destination = settings?.settings_saved ? modelLabel(settings.model) : "你明确选择并保存的模型服务";
   $("research-disclosure").textContent = `首轮分析会将所选作品的标题、正文、作者信息和创作方向发送至 ${destination}，可能产生服务商费用。刷新页面不会重复调用模型；失败后需手动重试。${dirty ? "当前编辑尚未保存。" : ""}`;
 }
 
@@ -161,67 +236,72 @@ function renderResearch(data) {
   const job = data.job;
   if (job?.status === "running") message("research-status", `正在使用 ${modelLabel(job.model)} 阅读所选正文，完成后自动展示。请勿重复提交。`);
   else if (job?.status === "failed") message("research-status", `分析失败：${job.error || "服务未提供具体原因"}`, true);
-  else if (job?.status === "complete") message("research-status", job.stale ? "样本或模型设置已更新，下方保留上一次报告及其原始来源。需要分析当前样本时，可以手动重新分析。" : "深度报告已生成。结论基于下方列出的来源，受众描述仍需真实反馈验证。");
-  const key = job ? `${job.id}:${job.status}` : `none:${data.automation?.status || "off"}`;
+  else if (job?.status === "complete") message("research-status", isLegacyReport(job.report, job, data.prompt_version) ? "这份缓存报告来自旧版分析，需要手动重新生成新版。" : job.stale ? "样本或模型设置已更新，下方是上一次报告。需要当前分析时请手动重新分析。" : "深度报告已生成。结论基于引用作品，受众假设仍需实际反馈验证。");
+  const key = job ? `${job.id}:${job.status}:${data.prompt_version || ""}:${job.report?.prompt_version || job.prompt_version || ""}:${Boolean(job.report?.legacy_format)}` : `none:${data.automation?.status || "off"}`;
   if (key !== renderedJob) {
     renderedJob = key;
     if (!job) message("research-status", "当前账号与样本尚未生成深度报告。");
-    if (job?.status === "complete" && job.report) renderReport(job.report, job);
+    if (job?.status === "complete" && job.report) renderReport(job.report, job, data.prompt_version);
     else $("research-report").replaceChildren(node("p", job?.status === "running" ? "正在生成新的正文分析报告…" : job?.status === "failed" ? "本次未生成报告，请根据错误处理后再发起。" : "尚未生成深度报告。保存模型配置后将自动开始首轮分析，进度会显示在上方。", "empty"));
   }
   updateRunButton();
 }
 
 async function refreshResearch() {
-  if (loading) return;
-  loading = true;
   const generation = ownerGeneration;
+  if (loadingGeneration === generation) return;
+  loadingGeneration = generation;
   try { const data = await api("research-state"); if (generation === ownerGeneration) renderResearch(data); }
-  catch (error) { message("research-status", errorText(error), true); }
-  finally { loading = false; }
+  catch (error) { if (generation === ownerGeneration) message("research-status", errorText(error), true); }
+  finally { if (loadingGeneration === generation) loadingGeneration = null; }
 }
 function normalizedBase(value) { return String(value || "").trim().replace(/\/+$/, ""); }
 function hasReusableKey() {
-  return Boolean(settings?.has_api_key && settings.provider === $("model-provider").value
+  return Boolean(settings?.settings_saved && settings?.has_api_key && settings.provider === $("model-provider").value
     && normalizedBase(settings.base_url) === normalizedBase($("model-base").value));
 }
 function syncProviderForm() {
   const provider = $("model-provider").value;
-  $("model-base-field").hidden = provider === "deepseek";
+  $("model-base-field").hidden = !provider || provider === "deepseek";
+  $("model-base").required = Boolean(provider && provider !== "deepseek");
+  $("model-name").disabled = !provider;
+  $("model-key").disabled = !provider;
+  $("model-catalog").disabled = !provider;
+  $("model-test").disabled = !settings?.configured;
   const saved = hasReusableKey();
-  $("model-key").required = provider !== "ollama" && !saved;
-  $("model-key").placeholder = saved ? "本机已保存；留空沿用" : provider === "ollama" ? "本地 Ollama 可留空" : "新用户请填写 API Key";
-  $("model-key-hint").textContent = saved
-    ? "本机已保存；留空沿用。密钥不会回显，输入新值可替换。"
+  $("model-key").required = Boolean(provider && provider !== "ollama" && !saved);
+  $("model-key").placeholder = saved ? "本机已保存；留空沿用" : provider === "ollama" ? "本地 Ollama 可留空" : "填写你自己的 API Key";
+  $("model-key-hint").textContent = !provider ? "先选择服务，再填写你自己的 API Key 并选择模型。项目不附带共享密钥。"
+    : saved ? "本机已保存；留空沿用。密钥不会回显，输入自己的新密钥可替换。"
     : provider === "ollama" ? "本地 Ollama 通常不需要 API Key。"
-      : "此服务与地址尚无已保存密钥，请填写 API Key。密钥仅在本机保存。";
+      : "请填写你自己的 API Key；项目不附带共享密钥，密钥仅在本机保存。";
 }
-function populateModels(catalog, selected) {
+function populateModels(catalog, selected = "") {
   currentCatalog = rows(catalog).map((item) => typeof item === "string" ? { id: item, name: item } : item).filter((item) => item?.id);
-  if (!currentCatalog.some((item) => item.id === selected)) currentCatalog.unshift({ id: selected, name: modelLabel(selected) });
-  $("model-name").replaceChildren(...currentCatalog.map((item) => { const option = node("option", item.name || item.id); option.value = item.id; return option; }));
+  if (selected && !currentCatalog.some((item) => item.id === selected)) currentCatalog.unshift({ id: selected, name: modelLabel(selected) });
+  const placeholder = node("option", "请选择模型"); placeholder.value = "";
+  $("model-name").replaceChildren(placeholder, ...currentCatalog.map((item) => { const option = node("option", item.name || item.id); option.value = item.id; return option; }));
   $("model-name").value = selected;
 }
 function renderSettings(data) {
   settings = data;
   const providers = rows(data.providers).length ? data.providers : DEFAULTS;
-  $("model-provider").replaceChildren(...providers.map((provider) => { const option = node("option", provider.label); option.value = provider.id; return option; }));
-  $("model-provider").value = data.provider || "deepseek";
-  $("model-base").value = data.base_url || DEFAULTS[0].base_url;
-  populateModels(data.models_catalog, data.model || DEFAULTS[0].model);
+  const placeholder = node("option", "请选择模型服务"); placeholder.value = "";
+  $("model-provider").replaceChildren(placeholder, ...providers.map((provider) => { const option = node("option", provider.label); option.value = provider.id; return option; }));
+  const selection = savedModelSelection(data);
+  $("model-provider").value = selection.provider;
+  $("model-base").value = selection.base_url;
+  populateModels(selection.provider ? data.models_catalog : [], selection.model);
   $("model-key").value = "";
   dirty = false;
   syncProviderForm();
-  $("model-settings-summary").textContent = data.configured ? `${modelLabel(data.model)} · ${data.has_api_key ? "密钥已保存在本机" : "已配置本地服务"} · 修改设置` : "配置模型，自动完成首轮分析";
-  $("model-settings").open = !data.configured;
-  message("model-status", data.configured ? `已配置 ${modelLabel(data.model)}。${data.has_api_key ? "密钥保留在本机，可直接沿用。" : "本地服务无需 API Key。"}` : "填写 API Key 后保存，即可自动完成首轮分析。刷新模型列表不会保存配置或发送作品。");
+  $("model-settings-summary").textContent = selection.provider ? `${providers.find((provider) => provider.id === selection.provider)?.label || selection.provider} · ${modelLabel(selection.model)} · ${data.has_api_key ? "密钥已保存在本机" : data.configured ? "已配置本地服务" : "待填写自己的 API Key"}` : "选择模型服务与模型";
+  message("model-status", data.settings_error || (data.configured ? `已配置 ${modelLabel(data.model)}。${data.has_api_key ? "密钥保留在本机，可直接沿用；也可以修改下方选择或替换密钥。" : "本地服务无需 API Key。"}` : "选择服务、填写自己的 API Key 并明确选择模型后保存。刷新模型列表不会保存配置或发送作品。"), Boolean(data.settings_error));
   renderAutomation(data.automation);
   updateRunButton();
 }
-function modelPayload() {
-  const payload = { provider: $("model-provider").value, base_url: $("model-base").value.trim(), model: $("model-name").value };
-  if ($("model-key").value.trim()) payload.api_key = $("model-key").value.trim();
-  return payload;
+function modelPayload(forCatalog = false) {
+  return modelRequest({ provider: $("model-provider").value, base_url: $("model-base").value, model: $("model-name").value, api_key: $("model-key").value }, forCatalog);
 }
 async function saveAndStart() {
   const button = $("model-save");
@@ -229,7 +309,13 @@ async function saveAndStart() {
   try {
     const data = await api("model-settings", { ...modelPayload(), auto_analyze: true });
     renderSettings(data);
-    message("model-status", `已保存 ${modelLabel(data.model)}，后台正在安排首轮分析。无需再点击生成。`);
+    const status = data.automation?.status;
+    const outcome = status === "complete" ? "该配置的首轮分析已完成；保存不会重复生成，需要更新时请点击“重新分析”。"
+      : status === "failed" ? "上一轮分析未完成；保存不会自动重试，请处理报告区的错误后点击“手动重试分析”。"
+      : status === "waiting_account" ? "等待连接自己的小红书账号后开始首轮分析。"
+      : ["preparing", "waiting_evidence", "waiting_model", "dispatching", "running"].includes(status) ? "首轮流程正在进行，具体进度见报告区，无需重复生成。"
+      : "请查看报告区的当前进度。";
+    message("model-status", `已保存 ${modelLabel(data.model)}。${outcome}`, status === "failed");
     await refreshResearch();
   } catch (error) { message("model-status", errorText(error), true); }
   finally { button.disabled = false; }
@@ -237,7 +323,7 @@ async function saveAndStart() {
 async function refreshCatalog() {
   const button = $("model-catalog");
   button.disabled = true;
-  const payload = modelPayload();
+  const payload = modelPayload(true);
   try {
     message("model-status", "正在读取服务提供的模型列表；不会保存配置或发送作品…");
     const result = await api("model-catalog", payload);
@@ -260,19 +346,23 @@ async function testSavedConnection() {
 $("model-form").addEventListener("input", () => { dirty = true; syncProviderForm(); updateRunButton(); });
 $("model-provider").addEventListener("change", () => {
   const provider = rows(settings?.providers).find((item) => item.id === $("model-provider").value) || DEFAULTS.find((item) => item.id === $("model-provider").value);
-  if (provider) { $("model-base").value = provider.base_url; populateModels([], provider.model); }
+  $("model-base").value = provider?.base_url || "";
+  populateModels(provider?.id === settings?.provider ? settings.models_catalog : [], "");
   $("model-key").value = "";
   dirty = true; syncProviderForm(); updateRunButton();
 });
 $("model-form").addEventListener("submit", (event) => { event.preventDefault(); void saveAndStart(); });
-$("model-catalog").addEventListener("click", () => { if ($("model-form").reportValidity()) void refreshCatalog(); });
+$("model-catalog").addEventListener("click", () => {
+  if (["model-provider", "model-base", "model-key"].every((id) => $(id).reportValidity())) void refreshCatalog();
+});
 $("model-test").addEventListener("click", () => { void testSavedConnection(); });
 $("research-refresh").addEventListener("click", () => { void refreshResearch(); });
 $("research-prepare").addEventListener("click", async () => {
+  const generation = ownerGeneration;
   $("research-prepare").disabled = true;
-  try { const result = await api("research-prepare", {}); message("research-status", result.message || `已安排 ${result.queued} 个补读任务。`); await refreshResearch(); }
-  catch (error) { message("research-status", errorText(error), true); }
-  finally { $("research-prepare").disabled = false; }
+  try { const result = await api("research-prepare", {}); if (generation === ownerGeneration) { message("research-status", result.message || `已安排 ${result.queued} 个补读任务。`); await refreshResearch(); } }
+  catch (error) { if (generation === ownerGeneration) message("research-status", errorText(error), true); }
+  finally { if (generation === ownerGeneration) $("research-prepare").disabled = false; }
 });
 async function selectResearch() {
   const strategy = $("research-strategy").value;
@@ -283,8 +373,8 @@ async function selectResearch() {
     const data = await api("research-select", { strategy });
     if (generation === ownerGeneration) renderResearch(data);
   }
-  catch (error) { message("research-status", errorText(error), true); }
-  finally { $("research-strategy").disabled = false; $("research-resample").disabled = false; }
+  catch (error) { if (generation === ownerGeneration) message("research-status", errorText(error), true); }
+  finally { if (generation === ownerGeneration) { $("research-strategy").disabled = false; $("research-resample").disabled = false; } }
 }
 $("research-strategy").addEventListener("change", () => { void selectResearch(); });
 $("research-resample").addEventListener("click", () => { void selectResearch(); });
@@ -293,11 +383,12 @@ $("research-run").addEventListener("click", async () => {
   message("research-status", "正在提交本次所选正文到已保存的模型服务…");
   const generation = ownerGeneration;
   try { const job = await api("research-run", {}); if (generation === ownerGeneration) renderResearch({ ...research, job }); }
-  catch (error) { message("research-status", errorText(error), true); }
-  finally { submitting = false; updateRunButton(); }
+  catch (error) { if (generation === ownerGeneration) message("research-status", errorText(error), true); }
+  finally { if (generation === ownerGeneration) { submitting = false; updateRunButton(); } }
 });
 window.addEventListener("rnc:owner-change", () => {
-  ownerGeneration += 1; research = null; renderedJob = "";
+  ownerGeneration += 1; research = null; renderedJob = ""; submitting = false;
+  $("research-strategy").disabled = false; $("research-resample").disabled = false; $("research-prepare").disabled = false;
   $("research-report").replaceChildren(node("p", "账号已切换，正在读取这个账号的样本与报告。", "empty"));
   $("research-sample-list").replaceChildren();
   message("research-coverage", "正在读取当前账号的样本…");

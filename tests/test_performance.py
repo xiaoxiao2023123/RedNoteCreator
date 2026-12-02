@@ -478,3 +478,22 @@ def test_report_integrates_conversion_without_using_account_net_followers(
     assert report["posts"][0]["conversion"]["current"]["attributed_follows"] == 10
     assert report["conversion"]["topics"][0]["weighted_per_1000"] == 100
     assert report["conversion"]["strata"][0]["candidate_topics"] == []
+
+
+def test_advice_only_targets_two_recent_dated_public_posts(subject: PerformanceService) -> None:
+    raw = batch().model_dump(mode="json")
+    raw["posts"] = [
+        {"note_id": str(i), "title": "算法日记", "published_at": published,
+         "visibility": visibility, "metrics": {"collects": metric(100 - i, None)}}
+        for i, (published, visibility) in enumerate([
+            ("2026-01-02T00:00:00Z", "public"),
+            ("2026-01-03T00:00:00Z", "public"),
+            ("2026-01-03T09:00:00+08:00", "public"),
+            (None, "public"),
+            ("2026-01-04T00:00:00Z", "private"),
+        ])
+    ]
+    subject.ingest(SnapshotBatch.model_validate(raw))
+    report = subject.report()
+    assert {p["note_id"] for p in report["posts"] if p["advice"]} == {"1", "2"}
+    assert len(report["advice"]) <= 6

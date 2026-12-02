@@ -694,7 +694,10 @@ class PerformanceService:
             ]
             post["advice"] = self._advice(post)
             posts.append(post)
-        posts.sort(key=lambda p: p["published_at"] or "", reverse=True)
+        posts.sort(
+            key=lambda p: parse(p["published_at"]) or datetime.min.replace(tzinfo=UTC),
+            reverse=True,
+        )
         groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         for post in posts:
             if post["visibility"] != "private":
@@ -769,12 +772,11 @@ class PerformanceService:
         }
         conversion = build_conversion(posts, histories, current_time())
         self._benchmark_advice(posts)
-        ranked = sorted(
-            [p for p in posts if p["visibility"] != "private"],
-            key=lambda p: p["metrics"].get("collects", {}).get("value", 0),
-            reverse=True,
-        )
-        advice = [a for p in ranked[:5] for a in p["advice"]][:8]
+        recent = [p for p in posts if p["visibility"] != "private" and p["published_at"]][:2]
+        recent_ids = {p["note_id"] for p in recent}
+        for post in posts:
+            post["advice"] = post["advice"][:3] if post["note_id"] in recent_ids else []
+        advice = [a for p in recent for a in p["advice"]]
         limitations = [
             "累计表现受发稿时间、置顶和流量来源影响；不能视为同龄的公平排名。",
             "日更指标未显示截止时间时保留未知，不参与D1/D3/D7比较。",

@@ -16,13 +16,14 @@ from rednote_creator.llm import ModelClient, ModelError, ModelSettings, Settings
 from rednote_creator.research_schema import (
     SYSTEM_PROMPT,
     ResearchReport,
-    latest_source_id,
+    latest_source_ids,
     validate_report,
+    validation_diagnostics,
 )
-from rednote_creator.sampling import sample_posts
+from rednote_creator.sampling import latest_own_posts, sample_posts
 from rednote_creator.service import CreatorService
 
-PROMPT_VERSION = "4"
+PROMPT_VERSION = "6"
 
 
 class ResearchBusy(ValueError):
@@ -117,7 +118,24 @@ class ResearchService:
                         post["creator_id"], {}
                     ).get("display_name", post["creator_id"]),
                 })
-            return selected
+            # Frozen representative/peer choices are stable, but actual newest works
+            # must enter immediately; an old sample cannot redefine "latest".
+            targets = latest_own_posts(own)
+            target_ids = {post["note_id"] for post in targets}
+            frozen_own = [p for p in selected if p["role"] == "own"]
+            preferred = list(reversed(frozen_own[2:])) + frozen_own[:2]
+            extras = [p for p in preferred if p["note_id"] not in target_ids]
+            if len(targets) + len(extras) < 3:
+                seen = target_ids | {p["note_id"] for p in extras}
+                extras += [p for p in sample_posts(owner, own, {}, profiles, self.strategy())
+                           if p["note_id"] not in seen]
+            combined = targets + extras[:max(0, 3-len(targets))]
+            combined += [p for p in selected if p["role"] == "peer"][:4]
+            return [{**p, "source_id": f"S{i+1}",
+                     "role": "own" if p["creator_id"] == (owner or {}).get("creator_id")
+                     else "peer", "creator_name": p.get("creator_name") or profiles.get(
+                         p["creator_id"], {}).get("display_name", p["creator_id"])}
+                    for i, p in enumerate(combined[:7])]
         return sample_posts(owner, own, peers, profiles, self.strategy())
 
     def include_active_peers(self) -> None:
@@ -149,15 +167,30 @@ class ResearchService:
 
     def pack(self, sample: list[dict[str, Any]]) -> dict[str, Any]:
         owner = self.creator.owner() or {}
+        _, own, _, _ = self.creator._data()
+        target_ids = [post["note_id"] for post in latest_own_posts(own)]
+        indexed = {post["note_id"]: post["source_id"] for post in sample if post["role"] == "own"}
+        if any(note_id not in indexed for note_id in target_ids):
+            raise ValueError("最新稿件尚未进入研究样本，请重新准备资料")
+        revision_ids = [indexed[note_id] for note_id in target_ids]
+        peer_ids = {post["creator_id"] for post in sample if post["role"] == "peer"}
         return {
             "goal": str(owner.get("goal", ""))[:2000],
             "strategy": self.strategy(), "prompt_version": PROMPT_VERSION,
-            "latest_source_id": latest_source_id(sample),
+            "latest_source_id": revision_ids[0] if revision_ids else "",
+            "revision_source_ids": revision_ids,
+            "revision_scope": "已采集账号历史中真实发布日期最新的最多两篇；未知日期不冒充最新",
+            "candidate_selection": "规则召回候选；须阅读正文后确认同定位、写法参照或不可比",
+            "peer_profiles": [{"creator_id": p["creator_id"],
+                               "display_name": str(p.get("display_name", ""))[:200],
+                               "bio": str(p.get("bio", ""))[:1000]}
+                              for p in self.creator._rows("creator_profiles")
+                              if p["creator_id"] in peer_ids],
             "scope": "只分析抽样标题/正文；没有图片、视频、点赞者或曝光数据",
             "peer_window_days": 30,
             "creator_bio": str(owner.get("bio", ""))[:1500],
             "posts": [{
-                "source_id": post["source_id"], "role": post["role"],
+                "source_id": post["source_id"], "note_id": post["note_id"], "role": post["role"],
                 "creator_id": post["creator_id"], "creator_name": post["creator_name"],
                 "title": post.get("title", "")[:1000],
                 "body": post.get("body", "")[:5000] if _has_body(post) else "",
@@ -184,11 +217,11 @@ class ResearchService:
         peer_bodies = sum(_has_body(post) for post in peers)
         peer_ids = {post["creator_id"] for post in peers}
         peer_read = {post["creator_id"] for post in peers if _has_body(post)}
-        latest_id = latest_source_id(own)
-        latest = next((post for post in own if post["source_id"] == latest_id), {})
+        revision_ids = latest_source_ids(own)
+        revisions = [post for post in own if post["source_id"] in revision_ids]
         ready = bool(
             own and own_bodies >= min(2, len(own)) and peer_read == peer_ids
-            and latest.get("detail_read")
+            and all(post.get("detail_read") for post in revisions)
         )
         settings = self.settings.read()
         key = self._fingerprint(self.pack(sample), settings)
@@ -199,16 +232,21 @@ class ResearchService:
             (owner.get("creator_id", ""), key, key),
         ).fetchone()
         job = {**json.loads(row[0]), "stale": row[1] != key} if row else None
+        if job and job.get("report") and job["report"].get("prompt_version") != PROMPT_VERSION:
+            old = job["report"]
+            old["legacy_format"] = True
+            old.setdefault("revisions", [old["latest"]] if old.get("latest") else [])
         if not own:
             message = "先连接账号并浏览自己的主页，以便挑选少量代表作品。"
         elif not ready:
-            message = "正文样本不足：请补读作品；至少需要自己的代表正文和每个同行的正文。"
+            message = "正文样本不足：请补读最新两篇及代表作品；每个同行至少需要一篇正文。"
         elif not peers:
             message = "可以先分析自己的正文；尚无近30天发布已确认且可比较的同行样本。"
         else:
             message = "已有正文可进行模型分析；未读正文和视频内容会列为证据缺口。"
         return {
             "strategy": self.strategy(), "ready": ready, "message": message,
+            "revision_source_ids": revision_ids, "prompt_version": PROMPT_VERSION,
             "coverage": {"own_posts": len(own), "own_bodies": own_bodies,
                          "peer_posts": len(peers), "peer_bodies": peer_bodies,
                          "peer_creators": len(peer_ids)},
@@ -294,7 +332,8 @@ class ResearchService:
             job = {
                 "id": str(uuid.uuid4()), "status": "running", "error": "", "report": None,
                 "created_at": datetime.now(UTC).isoformat(), "model": settings.model,
-                "provider": settings.provider, "usage": {},
+                "provider": settings.provider, "usage": {}, "prompt_version": PROMPT_VERSION,
+                "validation_errors": [],
                 "owner_id": owner["creator_id"], "config_key": settings.configuration_key(),
             }
             with self.db.conn:
@@ -313,12 +352,14 @@ class ResearchService:
             raw, usage = ModelClient(settings).generate(SYSTEM_PROMPT, pack)
             job["usage"] = usage
             try:
-                report = validate_report(raw, pack["posts"])
+                report = validate_report(raw, pack["posts"], pack["revision_source_ids"])
             except ValueError as exc:
+                job["validation_errors"] = validation_diagnostics(exc)
                 raise ModelError(
                     "模型报告结构或原文引用校验未通过，未展示不可靠结论；可手动重试"
                 ) from exc
             report.update({
+                "prompt_version": PROMPT_VERSION, "legacy_format": False,
                 "sources": [{
                     "source_id": post["source_id"], "title": post["title"],
                     "creator_name": post["creator_name"], "role": post["role"],
@@ -332,7 +373,7 @@ class ResearchService:
             report["limitations"].extend([
                 "只研究所选少量作品；没有分析图片、视频声音或完整账号历史。",
                 "未提供点赞者或曝光数据；受众描述均为待验证的内容兴趣假设。",
-                "改稿对象是所选样本中时间最新的作品；发布新作品后请重新选样。",
+                "只改已采集账号历史中真实日期最新的最多两篇；新稿需先被采集，未知日期不冒充最新。",
             ])
             missing = [post["source_id"] for post in pack["posts"] if not post["body"]]
             if not any(post["role"] == "peer" for post in pack["posts"]):
@@ -345,8 +386,8 @@ class ResearchService:
                 report["limitations"].append("较长正文仅使用前5000字符。")
             if sample and not any(post.get("published_at") for post in sample
                                   if post["role"] == "own"):
-                report["limitations"].append("发布时间未知，首篇只是选中作品，不能确认是最新稿。")
-            job.update(status="complete", report=report)
+                report["limitations"].append("发布时间未知，仅提供定位研究，不生成冒充最新稿的改稿。")
+            job.update(status="complete", report=report, error="", validation_errors=[])
         except ModelError as exc:
             job.update(status="failed", error=str(exc))
         except Exception:

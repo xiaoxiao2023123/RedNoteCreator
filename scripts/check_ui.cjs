@@ -81,18 +81,22 @@ async function main() {
     });
     const errors = [];
     const writes = [];
+    const catalogPayloads = [];
     const external = [];
     let stateError = false;
+    let holdNextState = false, releaseState, notifyStateHeld, notifyStateReleased;
+    let saveAutomationStatus = "preparing";
     let fixture = { owner: null, coverage: {}, tasks: [], report: {} };
     const modelsCatalog = [{ id: "deepseek-flash", name: "DeepSeek-V4.1-Flash" }, { id: "deepseek-v4-pro", name: "DeepSeek-V4-Pro" }];
-    let modelSettings = { provider: "deepseek", base_url: "https://api.deepseek.com", model: "deepseek-flash", configured: false, has_api_key: false, providers: [], models_catalog: modelsCatalog, auto_analyze: true };
+    let modelSettings = { provider: "deepseek", base_url: "https://api.deepseek.com", model: "deepseek-flash", settings_saved: false, configured: false, has_api_key: false, providers: [], models_catalog: modelsCatalog, auto_analyze: true };
     let researchFixture = {
-      strategy: "representative", ready: false, message: "选中的作品正文尚不完整", job: null, automation: { status: "off", message: "保存配置后开始首轮" },
+      prompt_version: "6", strategy: "representative", ready: false, message: "选中的作品正文尚不完整", job: null, automation: { status: "off", message: "保存配置后开始首轮" },
       coverage: { own_posts: 12, own_bodies: 1, peer_posts: 8, peer_bodies: 0, peer_creators: 2 },
       sample: [{ ...post, source_id: "own:1", role: "own", creator_name: "测试博主", has_body: true, detail_read: true }, { ...post, source_id: "peer:1", role: "peer", creator_name: "测试同行", has_body: false, detail_read: false }],
     };
     let performanceError = false;
     let holdNextPerformance = false, releasePerformance, notifyPerformanceHeld, notifyPerformanceReleased;
+    let holdNextResearch = false, releaseResearch, notifyResearchHeld, notifyResearchReleased;
     const metric = (value, as_of = "2026-11-26T09:00:00Z", cadence = "realtime") => ({ value, as_of, cadence });
     const performancePost = { ...post, content_type: "image", visibility: "public", topic: "实践方法", topic_source: "rule", observed_at: "2026-12-02T08:00:00Z", snapshot_count: 2,
       metrics: { views: metric(300), likes: metric(0), collects: metric(20), avg_watch_seconds: metric(9, null, "daily") },
@@ -110,13 +114,22 @@ async function main() {
       windows: [{ key: "current", label: "当前" }, { key: "d1", label: "第1天" }, { key: "d3", label: "第3天" }, { key: "d7", label: "第7天" }], bands: [{ key: "1000_4999", label: "1000—4999 次曝光" }],
       topics: [conversionTopic], strata: [{ content_type: "image", window: "current", exposure_band: "1000_4999", exposure_label: "1000—4999 次曝光", topics: [conversionTopic], status: "descriptive_only", conclusion: "累计稿龄不同，仅描述，不作主题优劣判断", candidate_topics: [] }], limitations: ["同曝光归一化不代表主题导致关注"] };
     const reference = { source_id: "own:1", quote: "<img src=x onerror=alert(1)> 测试引用", url: "https://malicious.example/ignored" };
+    const peerReference = { source_id: "peer:1", quote: "先展示版本和输入条件" };
+    const revision = { source_id: "own:1", diagnosis: "缺少复现条件", changes: [
+      { action: "补充版本与输入", reason: "让结果可复核", evidence: [reference], peer_example: { creator_id: "peer", ...peerReference, practice: "在演示前列明版本与输入", advantage: "读者能判断自己能否复现" }, benefit: "减少缺少条件造成的误解", validation: "观察评论是否仍反复询问环境" },
+      { action: "保留一次失败过程", reason: "单一成功结果不足以判断边界", evidence: [reference], peer_example: null, benefit: "交代适用范围", validation: "检查读者是否能说出限制" },
+      { action: "结尾只提一个具体问题", reason: "缩小反馈范围", evidence: [reference], peer_example: null, benefit: "得到可用于下篇的需求", validation: "记录有具体任务的评论" },
+    ], title_options: ["实测：让工具处理重复任务", "一次重复任务的工具试验"], opening: "先从一个重复任务开始。", outline: ["输入", "步骤", "结果"], closing: "试着用自己的任务验证。", audience: [{ segment: "希望复现工作流的人", reason: "正文提供任务步骤", validation: "观察评论是否询问输入条件" }], experiment: "下一篇补充版本信息，对照具体提问变化" };
     const reportFixture = {
-      positioning: { summary: "深度测试：具体任务里的工具实测", evidence: [reference] },
+      prompt_version: "6", legacy_format: false,
+      positioning: { summary: "深度测试：具体任务里的工具实测", identity: "以亲历任务为线索的个人创作者", readers: "寻找真实工作过程的实践者", distinctive_value: "保留尝试与失败条件", mainline: "用工作日记串起工具实践", evidence: [reference] },
       own_content: [{ source_id: "own:1", main_point: "工具解决具体任务", structure: "问题—步骤—验证", strength: "案例明确", weakness: "未写失败条件" }],
-      peers: [{ creator_id: "peer", summary: "同行使用分步演示", similarities: ["都谈工具"], differences: ["对方列出输入条件"], learn: [{ action: "在演示前列出输入条件", reason: "帮助读者复现", evidence: [reference] }], sources: "未披露原始资料，不能确认" }],
-      latest: { source_id: "own:1", diagnosis: "缺少复现条件", changes: [{ action: "补充版本与输入", reason: "让结果可复核", evidence: [reference] }], title_options: ["实测：让工具处理重复任务"], opening: "先从一个重复任务开始。", outline: ["输入", "步骤", "结果"], closing: "试着用自己的任务验证。", audience: [{ segment: "希望复现工作流的人", reason: "正文提供任务步骤", validation: "观察评论是否询问输入条件" }], experiment: "下一篇补充版本信息，对照具体提问变化" },
-      limitations: ["仅合成样本，不能代表整个账号"], sources: [{ ...post, source_id: "own:1", creator_name: "测试博主", role: "own" }], model: "deepseek-flash", provider: "deepseek", generated_at: "2026-12-02T04:00:00Z", usage: { total_tokens: 1200 },
+      peers: [{ creator_id: "peer", relation: "writing_reference", selection_reason: "分步表达适合参考，但机构教程与个人日记的身份和读者诉求不同", selection_evidence: [reference, peerReference], summary: "同行使用分步演示", similarities: ["都谈工具"], differences: ["对方列出输入条件"], learn: [{ action: "在演示前列出输入条件", reason: "帮助读者复现", evidence: [peerReference] }], sources: "未披露原始资料，不能确认" }],
+      revisions: [revision, { ...revision, source_id: "own:2", diagnosis: "第二篇只改开头", changes: [{ ...revision.changes[0], action: "开头补一个工作场景", peer_example: null }] }],
+      limitations: ["仅合成样本，不能代表整个账号"], sources: [{ ...post, source_id: "own:1", creator_name: "测试博主", role: "own" }, { ...post, title: "上一份工作日记", source_id: "own:2", creator_name: "测试博主", role: "own" }, { ...post, title: "同行的输入条件演示", source_id: "peer:1", creator_name: "测试同行", role: "peer" }], model: "deepseek-flash", provider: "deepseek", generated_at: "2026-12-02T04:00:00Z", usage: { total_tokens: 1200 },
     };
+    reportFixture.peers.unshift({ ...reportFixture.peers[0], creator_id: "company", relation: "not_comparable", selection_reason: "机构技术稿与个人日记的身份和表达不同", selection_evidence: [reference, { source_id: "peer:2", quote: "机构技术方法" }] });
+    reportFixture.sources.push({ ...post, source_id: "peer:2", creator_name: "机构候选", role: "peer" });
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", async (route) => {
       const request = route.request();
@@ -134,6 +147,19 @@ async function main() {
         }
         if (url.pathname.endsWith("/state") && stateError) {
           return route.fulfill({ status: 503, json: { detail: "测试服务暂不可用" } });
+        }
+        if (url.pathname.endsWith("/state") && holdNextState) {
+          holdNextState = false;
+          const oldBody = JSON.stringify(fixture);
+          notifyStateHeld();
+          await new Promise((resolve) => { releaseState = resolve; });
+          const response = await route.fulfill({ contentType: "application/json", body: oldBody });
+          notifyStateReleased();
+          return response;
+        }
+        if (url.pathname.endsWith("/setup")) {
+          fixture = { ...fixture, owner: { ...fixture.owner, ...request.postDataJSON() } };
+          body = fixture;
         }
         if (url.pathname.endsWith("/performance")) {
           if (performanceError) return route.fulfill({ status: 503, json: { detail: "测试快照服务暂不可用" } });
@@ -161,14 +187,25 @@ async function main() {
           if (request.method() === "POST") {
             const { api_key, ...configuration } = request.postDataJSON();
             assert.equal(configuration.auto_analyze, true);
-            modelSettings = { ...modelSettings, ...configuration, configured: true, has_api_key: Boolean(api_key) || modelSettings.has_api_key, automation: { status: "preparing", message: "后台正在准备首轮样本" } };
+            modelSettings = { ...modelSettings, ...configuration, settings_saved: true, configured: true, has_api_key: Boolean(api_key) || modelSettings.has_api_key, automation: { status: saveAutomationStatus, message: "后台返回当前首轮状态" } };
             researchFixture.automation = modelSettings.automation;
           }
           body = modelSettings;
         }
-        if (url.pathname.endsWith("/model-catalog")) body = { models: modelsCatalog, key_status: "provided", balance: [{ currency: "CNY", total_balance: "1.00" }] };
+        if (url.pathname.endsWith("/model-catalog")) { catalogPayloads.push(request.postDataJSON()); body = { models: modelsCatalog, key_status: "provided", balance: [{ currency: "CNY", total_balance: "1.00" }] }; }
         if (url.pathname.endsWith("/model-test")) body = { ok: true, message: "模型连接测试成功", models: ["deepseek-flash"], balance: [{ currency: "CNY", total_balance: "1.00" }] };
-        if (url.pathname.endsWith("/research-state")) body = researchFixture;
+        if (url.pathname.endsWith("/research-state")) {
+          body = researchFixture;
+          if (holdNextResearch) {
+            holdNextResearch = false;
+            const oldBody = JSON.stringify(body);
+            notifyResearchHeld();
+            await new Promise((resolve) => { releaseResearch = resolve; });
+            const response = await route.fulfill({ contentType: "application/json", body: oldBody });
+            notifyResearchReleased();
+            return response;
+          }
+        }
         if (url.pathname.endsWith("/research-select")) { researchFixture.strategy = request.postDataJSON().strategy; body = researchFixture; }
         if (url.pathname.endsWith("/research-prepare")) {
           researchFixture = { ...researchFixture, ready: true, message: "测试样本正文已准备", sample: researchFixture.sample.map((item) => ({ ...item, has_body: true, detail_read: true })) };
@@ -288,23 +325,46 @@ async function main() {
     await page.getByRole("button", { name: "刷新数据" }).click();
     await page.waitForFunction(() => !document.getElementById("refresh").disabled);
     assert.equal(await page.locator("#goal").inputValue(), "尚未保存的新方向");
-    // Hold an old-owner snapshot response while the account changes.
+    // Hold both old-owner snapshots and research while the account changes.
+    await page.locator("#sample-controls > summary").click();
+    const oldResearchHeld = new Promise((resolve) => { notifyResearchHeld = resolve; });
+    const oldResearchReleased = new Promise((resolve) => { notifyResearchReleased = resolve; });
+    holdNextResearch = true;
+    await page.locator("#research-refresh").click();
+    await oldResearchHeld;
     const oldPerformanceHeld = new Promise((resolve) => { notifyPerformanceHeld = resolve; });
     const oldPerformanceReleased = new Promise((resolve) => { notifyPerformanceReleased = resolve; });
     holdNextPerformance = true;
     await page.locator("#performance-refresh").click();
     await oldPerformanceHeld;
-    fixture = {
-      ...state,
-      owner: { ...state.owner, creator_id: "abcdef0123456789abcdef04", display_name: "切换账号测试", profile_url: "https://www.xiaohongshu.com/user/profile/abcdef0123456789abcdef04", goal: "另一个账号的方向" },
-    };
+    researchFixture = { ...researchFixture, message: "新账号的正文状态" };
+    const oldStateHeld = new Promise((resolve) => { notifyStateHeld = resolve; });
+    const oldStateReleased = new Promise((resolve) => { notifyStateReleased = resolve; });
+    holdNextState = true;
     await page.getByRole("button", { name: "刷新数据" }).click();
+    await oldStateHeld;
+    await page.locator("#profile-url").fill("https://www.xiaohongshu.com/user/profile/abcdef0123456789abcdef04");
+    await page.locator("#display-name").fill("切换账号测试");
+    await page.locator("#goal").fill("另一个账号的方向");
+    await page.getByRole("button", { name: "保存账号", exact: true }).click();
     await page.getByText("切换账号测试 · 创作档案").waitFor();
+    releaseState();
+    await oldStateReleased;
+    await page.waitForFunction(() => !document.getElementById("refresh").disabled);
+    assert.equal(await page.locator("#account-title").textContent(), "切换账号测试 · 创作档案");
     assert.equal(await page.locator("#goal").inputValue(), "另一个账号的方向");
     await page.locator("#performance-summary").filter({ hasText: "0 篇已保存" }).waitFor();
     assert.equal(await page.locator("#performance-post-select option").count(), 1);
     assert.equal((await page.locator("#performance-post-content").textContent()).includes(post.title), false);
     assert.equal(await page.locator("#performance-sync").isDisabled(), true);
+    await page.locator("#research-ready").filter({ hasText: "新账号的正文状态" }).waitFor();
+    releaseResearch();
+    await oldResearchReleased;
+    const freshResearch = page.waitForResponse((response) => response.url().endsWith("/api/creator/research-state"));
+    await page.locator("#research-refresh").click();
+    await freshResearch;
+    assert.equal(await page.locator("#research-ready").textContent(), "新账号的正文状态");
+    await page.locator("#sample-controls > summary").click();
     releasePerformance();
     await oldPerformanceReleased;
     // A fresh request after the old response also detects a stuck loading flag.
@@ -322,8 +382,13 @@ async function main() {
     await page.locator("#research-refresh").click();
     await page.getByText("本次选中 2 篇，其中 1 篇有正文。", { exact: false }).waitFor();
     assert.equal(await page.locator("#model-base-field").isVisible(), false);
-    assert.equal(await page.locator("#model-key").getAttribute("required") !== null, true);
-    assert.equal(await page.locator("#model-name option:checked").textContent(), "DeepSeek-V4.1-Flash");
+    assert.equal(await page.locator("#model-provider").inputValue(), "");
+    assert.equal(await page.locator("#model-name").inputValue(), "");
+    assert.equal(await page.locator("#model-key").isDisabled(), true);
+    assert.equal(await page.locator("#model-settings").evaluate((element) => element.tagName), "SECTION");
+    assert.equal(await page.locator("#performance-advice-details").evaluate((element) => element.open), false);
+    assert.ok(await page.evaluate(() => document.getElementById("model-settings").compareDocumentPosition(document.getElementById("research")) & Node.DOCUMENT_POSITION_FOLLOWING));
+    assert.ok(await page.evaluate(() => document.getElementById("research").compareDocumentPosition(document.getElementById("performance")) & Node.DOCUMENT_POSITION_FOLLOWING));
     await page.locator("#model-save").click();
     assert.equal(writes.filter((url) => url.endsWith("/model-settings")).length, 0);
     await page.locator("#research-strategy").selectOption("recent");
@@ -334,7 +399,17 @@ async function main() {
     await page.waitForFunction(() => !document.getElementById("research-resample").disabled);
     assert.equal(writes.filter((url) => url.endsWith("/research-select")).length, selectionCount + 1);
     assert.equal(writes.filter((url) => url.endsWith("/research-prepare")).length, 0);
+    await page.locator("#model-provider").selectOption("deepseek");
+    assert.equal(await page.locator("#model-name").inputValue(), "");
+    assert.equal(await page.locator("#model-key").getAttribute("required") !== null, true);
     await page.locator("#model-key").fill("fixture-key-not-real");
+    await page.locator("#model-save").click();
+    assert.equal(writes.filter((url) => url.endsWith("/model-settings")).length, 0);
+    await page.locator("#model-catalog").click();
+    await page.getByText("已读取 2 个可选模型", { exact: false }).waitFor();
+    assert.equal(catalogPayloads[0].provider, "deepseek");
+    assert.equal(catalogPayloads[0].model, undefined);
+    assert.equal(await page.locator("#model-name").inputValue(), "");
     await page.locator("#model-name").selectOption("deepseek-v4-pro");
     await page.locator("#model-catalog").click();
     await page.getByText("已读取 2 个可选模型", { exact: false }).waitFor();
@@ -350,13 +425,12 @@ async function main() {
     assert.equal(await page.locator("#model-key").getAttribute("required"), null);
     assert.match(await page.locator("#model-key-hint").textContent(), /本机已保存；留空沿用/);
     assert.equal((await page.locator("body").textContent()).includes("fixture-key-not-real"), false);
-    assert.equal(await page.locator("#model-settings").evaluate((element) => element.open), false);
+    assert.equal(await page.locator("#model-form").isVisible(), true);
     assert.match(await page.locator("#model-settings-summary").textContent(), /密钥已保存在本机/);
-    await page.locator("#model-settings-summary").click();
     await page.locator("#model-test").click();
     await page.getByText("模型连接测试成功", { exact: false }).waitFor();
     assert.equal(writes.filter((url) => url.endsWith("/model-settings")).length, 1);
-    assert.equal(await page.evaluate(() => window.testTimeouts.filter((delay) => delay === 90000).length), 3);
+    assert.equal(await page.evaluate(() => window.testTimeouts.filter((delay) => delay === 90000).length), 4);
     assert.ok(await page.evaluate(() => window.testTimeouts.includes(20000)));
     // Simulate the backend finishing its evidence preparation and starting work.
     researchFixture.automation = { status: "dispatching", message: "后台提交中" };
@@ -375,17 +449,46 @@ async function main() {
     await page.locator("#research-refresh").click();
     await page.getByText("模型分析进行中", { exact: true }).waitFor();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
-    researchFixture.job = { ...researchFixture.job, status: "complete", report: reportFixture };
+    researchFixture.job = { ...researchFixture.job, status: "complete", prompt_version: "5", report: { ...reportFixture, prompt_version: "5", legacy_format: true } };
+    await page.locator("#research-refresh").click();
+    await page.getByText("旧版报告，需要重新生成", { exact: true }).waitFor();
+    assert.equal(await page.locator(".research-positioning").count(), 0);
+    assert.equal(await page.locator(".research-revision").count(), 0);
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
+    researchFixture.job = { ...researchFixture.job, prompt_version: "6", report: reportFixture };
     researchFixture.automation = { status: "complete", message: "首轮报告完成" };
     await page.locator("#research-refresh").click();
     await page.getByText("深度测试：具体任务里的工具实测", { exact: true }).waitFor();
     assert.match(await page.locator("#research-report").textContent(), /受众假设，需用实际浏览和互动反馈验证/);
     assert.match(await page.locator("#research-report").textContent(), /建议稿，不代表已经发生的真实经历/);
+    assert.equal(await page.locator(".research-revision").count(), 2);
+    assert.deepEqual(await page.locator(".research-revision").evaluateAll((cards) => cards.map((card) => card.querySelectorAll(".research-change").length)), [3, 1]);
+    assert.equal(await page.locator(".research-own-evidence").evaluate((element) => element.open), false);
+    assert.equal(await page.locator(".research-peers > .research-work > h4").textContent(), "测试同行");
+    assert.match(await page.locator(".research-peers").textContent(), /仅作写法参照.*入选理由/);
+    assert.equal(await page.locator(".research-excluded-peers").evaluate((element) => element.open), false);
+    assert.equal(await page.getByRole("heading", { name: "机构候选", exact: true }).isVisible(), false);
+    assert.match(await page.locator(".research-peers").textContent(), /尚未找到定位相近的账号/);
+    assert.match(await page.locator(".research-revision").first().textContent(), /为什么改.*同行怎么做.*这样做的优势.*预期收益.*如何验证/);
+    assert.ok(await page.evaluate(() => document.querySelector(".research-peers").compareDocumentPosition(document.querySelector(".research-positioning")) & Node.DOCUMENT_POSITION_FOLLOWING));
+    await page.locator(".research-revision > details > summary").first().click();
     assert.equal(await page.getByRole("heading", { name: "开头建议稿", exact: true }).count(), 1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.setViewportSize({ width: 1280, height: 1000 });
     assert.equal(await page.locator("#research-report img").count(), 0);
     assert.equal(await page.locator('#research-report a[href*="malicious"]').count(), 0);
     assert.ok(await page.locator('#research-report a[href^="https://www.xiaohongshu.com/"]').count() > 0);
     await page.locator("#research-report").screenshot({ path: path.join(output, "deep-report-test.png") });
+    // Saving the same configuration accurately reports idempotent complete/failed states.
+    saveAutomationStatus = "complete";
+    await page.locator("#model-save").click();
+    await page.locator("#model-status").filter({ hasText: "首轮分析已完成；保存不会重复生成" }).waitFor();
+    saveAutomationStatus = "failed";
+    await page.locator("#model-save").click();
+    await page.locator("#model-status").filter({ hasText: "保存不会自动重试" }).waitFor();
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
+    researchFixture.automation = { status: "complete", message: "首轮报告完成" };
     // Polling a completed or failed job never repeats a paid call.
     await page.locator("#research-refresh").click();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
@@ -396,6 +499,15 @@ async function main() {
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
     await page.getByRole("button", { name: "手动重试分析" }).click();
     await page.getByText("模型分析进行中", { exact: true }).waitFor();
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 1);
+
+    // Existing personal settings remain explicit and visible after a reload.
+    await page.reload();
+    await page.locator("#model-settings-summary").filter({ hasText: "密钥已保存在本机" }).waitFor();
+    assert.equal(await page.locator("#model-form").isVisible(), true);
+    assert.equal(await page.locator("#model-provider").inputValue(), "deepseek");
+    assert.equal(await page.locator("#model-name").inputValue(), "deepseek-flash");
+    assert.equal(await page.locator("#model-key").inputValue(), "");
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 1);
 
     // The popup uses a stub extension runtime, never a real browser account.

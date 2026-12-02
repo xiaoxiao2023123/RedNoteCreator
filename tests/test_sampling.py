@@ -73,18 +73,19 @@ def test_representative_mode_includes_latest_and_time_content_diversity() -> Non
     representative = sample_posts(None, posts, {}, {})
     assert recent[0]["note_id"] == representative[0]["note_id"] == "new"
     assert "distant" not in {post["note_id"] for post in recent}
-    assert representative[1]["note_id"] == "distant"
+    assert representative[1]["note_id"] == "near"
+    assert representative[2]["note_id"] == "distant"
 
 
 @pytest.mark.parametrize("strategy", ["recent", "representative"])
-def test_obvious_repeats_ignore_dates_and_daily_templates(strategy: str) -> None:
+def test_latest_two_are_not_removed_by_daily_title_deduplication(strategy: str) -> None:
     posts = [
         note("new", "2025年4月3日 周四日记 推荐算法工程实践", "2025-04-03T00:00:00Z"),
         note("repeat", "20250402 每日记录 推荐算法工程实践", "2025-04-02T00:00:00Z"),
         note("different", "20250401 登山背包选购方法", "2025-04-01T00:00:00Z"),
     ]
     result = sample_posts(None, posts, {}, {}, strategy)
-    assert [post["note_id"] for post in result] == ["new", "different"]
+    assert [post["note_id"] for post in result] == ["new", "repeat", "different"]
 
 
 def test_sparse_titles_and_shared_tags_do_not_establish_duplicates() -> None:

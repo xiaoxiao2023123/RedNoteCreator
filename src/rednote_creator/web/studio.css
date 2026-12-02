@@ -440,6 +440,14 @@ select { display:block; width:100%; min-width:0; border:1px solid #d4dfd4; borde
 .rewrite-text { background:#f4f7f0; padding:14px; border-radius:8px; white-space:pre-wrap; }
 #research-report p,#research-report li,#research-status,#model-status { overflow-wrap:anywhere; }
 #research-report h4 { margin:18px 0 8px; }
+.research-position-summary { font-size:17px; line-height:1.8; }
+.research-position-facets { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 24px; margin:20px 0; }
+.research-position-facets dt { color:var(--muted); font-size:12px; margin-bottom:5px; }
+.research-position-facets dd { margin:0; overflow-wrap:anywhere; }
+.research-change>h4 { margin-top:0 !important; }
+.research-revision>h4 { margin-top:0 !important; color:var(--muted); }
+#research-report details>summary { font-size:13px; }
+@media(max-width:760px) { .research-position-facets { grid-template-columns:1fr; gap:14px; } .research-work { padding:14px; } }
 .automation-status { margin:20px 0; padding:14px 16px; background:var(--soft); border:1px solid var(--line); border-radius:10px; font-size:14px; }
 #data-debug>.columns { margin-top:20px; }
 #data-debug>.panel { box-shadow:none; }

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from rednote_creator.llm import ModelClient, ModelSettings
+from rednote_creator.llm import ModelCatalogRequest, ModelClient, ModelSettingsRequest
 from rednote_creator.models import CreatorProfile, Draft, IngestBatch  # noqa: TC001
 
 # FastAPI resolves these request annotations at runtime.
@@ -28,17 +28,25 @@ def create_router(service: CreatorService, research: ResearchService,
 
     @router.get("/model-settings")
     def model_settings() -> dict[str, Any]:
-        return {**research.settings.public(), "automation": research.automation_status()}
+        settings = research.settings.public()
+        automation = (
+            {"status": "off", "message": settings["settings_error"]}
+            if settings.get("settings_error") else research.automation_status()
+        )
+        return {**settings, "automation": automation}
 
     @router.post("/model-settings")
-    def save_model(payload: ModelSettings) -> dict[str, Any]:
+    def save_model(payload: ModelSettingsRequest) -> dict[str, Any]:
         try:
-            return automatic.configure(payload) if automatic else research.settings.save(payload)
+            settings = research.settings.resolve(payload)
+            if settings.provider != "ollama" and not settings.api_key.get_secret_value():
+                raise ValueError("请填写你自己的 API Key；更换服务商或服务地址后需要重新填写")
+            return automatic.configure(settings) if automatic else research.settings.save(settings)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @router.post("/model-catalog")
-    def model_catalog(payload: ModelSettings) -> dict[str, Any]:
+    def model_catalog(payload: ModelCatalogRequest) -> dict[str, Any]:
         try:
             return research.settings.catalog(payload)
         except ValueError as exc:

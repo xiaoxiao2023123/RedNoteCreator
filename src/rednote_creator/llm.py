@@ -69,6 +69,28 @@ class ModelSettings(BaseModel):
         }
 
 
+class ModelSettingsRequest(ModelSettings):
+    """A save request must record an explicit provider and model choice."""
+
+    provider: Literal["deepseek", "openai_compatible", "ollama"] = Field(...)
+    model: str = Field(min_length=1, max_length=150)
+
+    @model_validator(mode="before")
+    @classmethod
+    def provider_address(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "base_url" not in value:
+            preset = next((item for item in PROVIDERS if item["id"] == value.get("provider")), None)
+            if preset:
+                return {**value, "base_url": preset["base_url"]}
+        return value
+
+
+class ModelCatalogRequest(ModelSettingsRequest):
+    """Fetching available models precedes selecting one; it does not save settings."""
+
+    model: str = Field(default="", max_length=150)
+
+
 class SettingsStore:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -76,8 +98,15 @@ class SettingsStore:
         self._catalogs: dict[tuple[str, str], list[dict[str, str]]] = {}
 
     def public(self) -> dict[str, Any]:
-        settings = self.read()
-        result = settings.public()
+        with self._lock:
+            try:
+                settings = self.read()
+            except ValueError:
+                return {
+                    **ModelSettings().public(), "settings_saved": False,
+                    "settings_error": "本机模型配置无法读取，请重新选择模型并保存设置",
+                }
+            result = {**settings.public(), "settings_saved": self.path.is_file()}
         result["models_catalog"] = self._catalogs.get(
             (settings.provider, settings.base_url), result["models_catalog"],
         )

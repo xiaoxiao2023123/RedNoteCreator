@@ -27,7 +27,31 @@
       </details>
       <div id="coverage" class="metrics" aria-label="已采集数据"></div>
     </section>
-    <nav class="section-nav" aria-label="工作台章节"><a href="#performance">发布表现与复盘</a><a href="#research">模型分析与报告</a><a href="#data-debug">资料与调试</a></nav>
+    <section class="panel" id="model-settings"><p class="eyebrow">先选模型，再开始分析</p><h2 id="model-settings-summary">选择模型服务与模型</h2>
+        <form id="model-form" class="form-grid">
+          <label>模型服务<select id="model-provider" required><option value="">请选择模型服务</option><option value="deepseek">DeepSeek</option><option value="openai_compatible">OpenAI 兼容服务</option><option value="ollama">本地 Ollama</option></select></label>
+          <label>模型<select id="model-name" required disabled><option value="">请选择模型</option></select></label>
+          <label id="model-base-field" class="wide" hidden>自定义服务地址<input id="model-base" type="url" spellcheck="false" value=""></label>
+          <label class="wide">API Key<input id="model-key" type="password" disabled autocomplete="new-password" spellcheck="false" placeholder="输入 API Key"><small id="model-key-hint">选择服务后填写你自己的 API Key，再读取模型列表并明确选择一个模型。密钥仅在本机保存。</small></label>
+          <p class="wide muted">首次配置由你明确选择服务商、模型并填写自己的 API Key（本机 Ollama 可留空）。保存后会自动补齐少量样本，并用所选模型完成首轮分析。作品标题、正文、作者信息与创作方向会发送给该服务，可能产生模型用量费用。失败后由你手动重试。</p><div class="wide button-row"><button id="model-save" type="submit">保存并开始分析</button><button id="model-catalog" class="secondary" type="button">刷新模型列表</button><button id="model-test" class="secondary" type="button">测试已保存的连接</button></div>
+        </form>
+        <p id="model-status" class="muted" role="status">正在读取模型设置…</p>
+    </section>
+    <nav class="section-nav" aria-label="工作台章节"><a href="#model-settings">模型设置</a><a href="#research">模型分析与报告</a><a href="#performance">发布表现与复盘</a><a href="#data-debug">资料与调试</a></nav>
+    <section class="panel" id="research">
+      <p class="eyebrow">读作品，再给具体建议</p><h2>深度创作报告</h2>
+      <p class="muted">先解释同行为何入选及可比范围，再提炼你的账号定位。改稿只聚焦有可靠发布时间的最近两篇，每篇最多三条建议，说明原因、同行做法与适用优势。</p>
+
+      <p id="automation-status" class="automation-status" role="status" aria-live="polite">正在读取自动分析进度…</p><details id="sample-controls" class="group"><summary>本次样本与补读进度</summary><h3>少量正文样本</h3><label>取样方式<select id="research-strategy"><option value="representative">代表性抽样</option><option value="recent">最近发稿</option></select></label><p class="muted">默认选自己真实最近的 2 篇及 1 篇代表作，与 2 位同行各 2 篇，最多 7 篇；模型分析已取得的正文。样本只提供初步理解，不代表全部历史。重新选样不会再次调用模型；需要更新报告时可手动重新分析。</p><p id="research-coverage" class="muted">正在检查正文覆盖…</p>
+        <p class="muted">每篇正文最多使用前 5000 字符；“已有正文”不代表已阅读图片、视频画面或声音。未取得的内容会列为证据缺口。</p>
+        <details id="research-sample"><summary>查看将用于分析的作品与正文状态</summary><div id="research-sample-list"></div></details>
+        <p class="muted">补读期间样本固定，刷新只更新正文和任务状态。发布新作品后，可以点击“重新选样”；重新选样或切换策略不会重新调用模型。</p>
+        <div class="button-row"><button id="research-prepare" class="secondary" type="button">补读代表作品</button><button id="research-resample" class="secondary" type="button">重新选样</button><button id="research-refresh" class="secondary" type="button">刷新状态</button></div>
+        <p class="muted">同行默认仅选有已知发布时间、且近 30 天发布过作品的账号；日期未知不视为活跃。</p><p id="research-ready" class="muted"></p>
+      </details>
+      <div class="research-consent"><p id="research-disclosure">保存配置后，后台会安排首轮分析；查看或刷新页面不会反复调用模型。</p><button id="research-run" type="button" disabled>重新分析</button></div>
+      <p id="research-status" role="status" aria-live="polite"></p><div id="research-report" class="stack"><p class="empty">保存模型配置后，后台会完成首轮分析。结果会自动显示在这里。</p></div>
+    </section>
     <section class="panel" id="performance" aria-labelledby="performance-title">
       <div class="section-heading"><div><p class="eyebrow">从单篇反馈，看到账号变化</p><h2 id="performance-title">发布表现与复盘</h2></div><div class="button-row"><button id="performance-sync" type="button" disabled>同步后台数据</button><button id="performance-refresh" class="secondary" type="button">刷新记录</button></div></div>
       <p class="muted">按稿件、主题和账号查看表现。每天保存实际取得的数据，比较发布后第 1、3、7 天；没有采集到的历史保持空缺。</p>
@@ -40,31 +64,8 @@
       <div id="performance-posts" role="tabpanel" aria-labelledby="performance-tab-posts"><label>选择稿件<select id="performance-post-select"><option value="">等待后台数据</option></select></label><div id="performance-post-content"><p class="empty">连接并确认后台账号后，保存第一份真实快照。</p></div></div>
       <div id="performance-topics" role="tabpanel" aria-labelledby="performance-tab-topics" hidden><label>比较窗口<select id="performance-topic-window"><option value="latest">各篇最近记录（累计，稿龄不同）</option><option value="1">发布后第 1 天</option><option value="3">发布后第 3 天</option><option value="7">发布后第 7 天</option></select></label><p class="subtle">同主题、同体裁分开比较。中位数表示一篇典型稿件的表现；每项只统计该指标有记录的稿件，不能代表所有观众的人均表现。默认主题是规则初分，可在稿件页修正。</p><div id="performance-topic-content"></div></div>
       <div id="performance-account" role="tabpanel" aria-labelledby="performance-tab-account" hidden><div id="performance-account-content"></div></div>
-      <div class="group"><h3>下一篇怎么发，已有稿件怎么改</h3><p class="subtle">以下为实际统计驱动的本地建议，包含依据和可执行动作。正文深度改写仍可参考下方模型报告。</p><div id="performance-advice"><p class="empty">有真实后台记录后，再生成有依据的建议。</p></div></div>
+      <details class="group" id="performance-advice-details"><summary>最近两篇的统计线索</summary><p class="subtle">这里只提供后台统计参考；正文改稿、同行做法和账号定位请看模型报告。</p><div id="performance-advice"><p class="empty">有真实后台记录后，再生成有依据的建议。</p></div></details>
       <details class="group"><summary>数据时间与比较口径</summary><div id="performance-limitations"><p class="subtle">实时指标与每天更新的指标分别记录统计截止时间；未知截止时间不用于第 1、3、7 天比较。</p></div></details>
-    </section>
-    <section class="panel" id="research">
-      <p class="eyebrow">读作品，再给具体建议</p><h2>深度创作报告</h2>
-      <p class="muted">模型阅读自己与同行的代表作品正文，逐篇分析定位、结构、差异，并给出本次重点稿件的修改方案。标题线索和正文覆盖会分开展示。</p>
-      <details id="model-settings" open><summary id="model-settings-summary">配置模型，自动完成首轮分析</summary>
-        <form id="model-form" class="form-grid">
-          <label>模型服务<select id="model-provider"><option value="deepseek">DeepSeek</option><option value="openai_compatible">OpenAI 兼容服务</option><option value="ollama">本地 Ollama</option></select></label>
-          <label>模型<select id="model-name" required><option value="deepseek-flash">DeepSeek-V4.1-Flash</option></select></label>
-          <label id="model-base-field" class="wide" hidden>自定义服务地址<input id="model-base" type="url" required spellcheck="false" value="https://api.deepseek.com"></label>
-          <label class="wide">API Key<input id="model-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="输入 API Key"><small id="model-key-hint">新用户请填写 API Key；密钥仅在本机保存，不在页面回显。</small></label>
-          <p class="wide muted">保存后会自动补齐少量样本，并用所选模型完成首轮分析。作品标题、正文、作者信息与创作方向会发送给该服务，可能产生模型用量费用。失败后由你手动重试。</p><div class="wide button-row"><button id="model-save" type="submit">保存并开始分析</button><button id="model-catalog" class="secondary" type="button">刷新模型列表</button><button id="model-test" class="secondary" type="button">测试已保存的连接</button></div>
-        </form>
-        <p id="model-status" class="muted" role="status">正在读取模型设置…</p>
-      </details>
-      <p id="automation-status" class="automation-status" role="status" aria-live="polite">正在读取自动分析进度…</p><details id="sample-controls" class="group"><summary>本次样本与补读进度</summary><h3>少量正文样本</h3><label>取样方式<select id="research-strategy"><option value="representative">代表性抽样</option><option value="recent">最近发稿</option></select></label><p class="muted">默认选自己的 3 篇与 2 位同行各 2 篇，最多 7 篇；按标题近似去重选样，模型分析取得的正文。样本只提供初步理解，不代表全部历史。重新选样不会再次调用模型；需要更新报告时可手动重新分析。</p><p id="research-coverage" class="muted">正在检查正文覆盖…</p>
-        <p class="muted">每篇正文最多使用前 5000 字符；“已有正文”不代表已阅读图片、视频画面或声音。未取得的内容会列为证据缺口。</p>
-        <details id="research-sample"><summary>查看将用于分析的作品与正文状态</summary><div id="research-sample-list"></div></details>
-        <p class="muted">补读期间样本固定，刷新只更新正文和任务状态。发布新作品后，可以点击“重新选样”；重新选样或切换策略不会重新调用模型。</p>
-        <div class="button-row"><button id="research-prepare" class="secondary" type="button">补读代表作品</button><button id="research-resample" class="secondary" type="button">重新选样</button><button id="research-refresh" class="secondary" type="button">刷新状态</button></div>
-        <p class="muted">同行默认仅选有已知发布时间、且近 30 天发布过作品的账号；日期未知不视为活跃。</p><p id="research-ready" class="muted"></p>
-      </details>
-      <div class="research-consent"><p id="research-disclosure">保存配置后，后台会安排首轮分析；查看或刷新页面不会反复调用模型。</p><button id="research-run" type="button" disabled>重新分析</button></div>
-      <p id="research-status" role="status" aria-live="polite"></p><div id="research-report" class="stack"><p class="empty">保存模型配置后，后台会完成首轮分析。结果会自动显示在这里。</p></div>
     </section>
     <details id="data-debug" class="panel"><summary>资料与调试：采集记录、同行候选与规则初筛</summary><p class="muted">以下为采集明细和本地规则提示，不是模型对账号的判断。内容定位、同行比较与改稿结论请以上方正文报告为准。</p>
     <div class="columns">
