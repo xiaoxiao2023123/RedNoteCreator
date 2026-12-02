@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 await rm(resolve(root, 'dist'), { recursive: true, force: true });
 await mkdir(resolve(root, 'dist'), { recursive: true });
-await Promise.all(['main', 'content', 'background'].map(name => build({
+await Promise.all(['main', 'content', 'background', 'performance-content'].map(name => build({
   entryPoints: [resolve(root, `src/${name}.ts`)], outfile: resolve(root, `dist/${name}.js`),
   bundle: true, sourcemap: true, target: 'chrome120', format: name === 'background' ? 'esm' : 'iife',
 })));

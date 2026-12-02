@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rednote-creator"
-version = "0.3.0"
+version = "0.4.0"
 description = "Local-first Xiaohongshu creator research, writing guidance and audience evidence"
 readme = "README.md"
 license = "MIT"

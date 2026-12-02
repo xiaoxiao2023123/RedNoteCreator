@@ -443,3 +443,28 @@ select { display:block; width:100%; min-width:0; border:1px solid #d4dfd4; borde
 .automation-status { margin:20px 0; padding:14px 16px; background:var(--soft); border:1px solid var(--line); border-radius:10px; font-size:14px; }
 #data-debug>.columns { margin-top:20px; }
 #data-debug>.panel { box-shadow:none; }
+.performance-sync-bar { display:flex; flex-wrap:wrap; align-items:baseline; gap:12px 24px; border-top:1px solid var(--line); padding-top:14px; font-size:13px; }
+.check-label { display:flex; align-items:center; gap:8px; font-weight:500; }
+.check-label input[type="checkbox"] { display:inline-block; flex:0 0 auto; width:17px; height:17px; margin:0; padding:0; }
+.performance-tabs { display:flex; gap:6px; padding:6px; margin:22px 0 14px; border-radius:12px; background:var(--soft); }
+.performance-tabs button { flex:1; border-color:transparent; background:transparent; color:var(--muted); }
+.performance-tabs button[aria-selected="true"] { background:#fff; color:var(--green); border-color:var(--line); }
+.performance-table-wrap { max-width:100%; overflow-x:auto; margin:16px 0; border:1px solid var(--line); border-radius:10px; }
+.performance-table { width:100%; border-collapse:collapse; font-size:13px; text-align:left; }
+.performance-table th,.performance-table td { padding:12px 14px; min-width:115px; vertical-align:top; border-bottom:1px solid var(--line); }
+.performance-table th { font-weight:600; }
+.performance-table thead { background:var(--soft); }
+.performance-table tbody tr:last-child>* { border-bottom:0; }
+.performance-table td strong { display:block; }
+.performance-table small { font-size:11px; line-height:1.5; margin:5px 0 0; }
+.performance-topic-form { display:flex; gap:12px; align-items:flex-end; max-width:600px; }
+.performance-topic-form label { flex:1; margin-bottom:0; }
+.performance-topic-form button { margin-bottom:0; flex-shrink:0; }
+.performance-evidence { margin-top:10px; padding-top:8px; border-top:1px solid var(--line); font-size:12px; }
+#performance p,#performance h3 { overflow-wrap:anywhere; }
+#performance .section-heading .button-row { margin:0; }
+@media(max-width:760px) { .performance-tabs button { padding:9px 8px; font-size:13px; } .performance-topic-form { flex-wrap:wrap; } .performance-topic-form label { flex-basis:100%; } }
+.performance-conversion-row { background:#f5f8f1; }
+.performance-conversion-result { margin:14px 0; padding:14px 16px; border-left:3px solid #b4cbb9; background:#f6f8f3; border-radius:0 8px 8px 0; font-size:13px; }
+.performance-conversion-result p:last-child { margin-bottom:0; }
+.performance-conversion > label { max-width:480px; }

@@ -23,6 +23,10 @@ function showDiagnostics(state) {
     ? "正文补读：未知，当前后台未声明能力。"
     : supportsDetail ? "正文补读：支持（detail）" : "正文补读：不支持，请更新并重新加载扩展。";
 
+  $("extension-capabilities").textContent += capabilities?.includes("performance")
+    ? "\n每日表现采集：支持，需绑定创作者后台账号并保持 Chrome 与本机服务运行。"
+    : "\n每日表现采集：未声明，请更新扩展。";
+
   const collector = state.collector;
   let message;
   let matches = false;

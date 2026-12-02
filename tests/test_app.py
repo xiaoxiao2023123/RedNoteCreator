@@ -110,6 +110,23 @@ def test_extension_preflight_and_cors(client: TestClient) -> None:
     )
 
 
+def test_performance_routes_keep_local_guards_and_capabilities(client: TestClient) -> None:
+    assert client.get("/api/creator/performance").status_code == 200
+    assert client.get(
+        "/api/creator/performance", headers={"Origin": "https://creator.xiaohongshu.com"},
+    ).status_code == 403
+    for route in ("performance-snapshots", "performance-settings", "performance-topic",
+                  "performance-sync-result"):
+        assert client.post(f"/api/creator/{route}", json={}).status_code == 403
+    client.get("/api/tasks/next?capabilities=detail,performance", headers=HEADERS)
+    collector = client.get("/api/health").json()["collector"]
+    assert collector["supports_detail"] is True
+    assert collector["supports_performance"] is True
+    client.get("/api/tasks/next", headers=HEADERS)
+    collector = client.get("/api/health").json()["collector"]
+    assert collector["supports_performance"] is False
+
+
 def test_rate_cooldown_survives_restart_and_failed_retry_is_explicit(tmp_path: Path) -> None:
     app = create_app(tmp_path, task_interval_seconds=0)
     with TestClient(app, base_url="http://127.0.0.1:18421") as client:

@@ -1,10 +1,11 @@
 /** Shared transport contracts. The default has no dependency on another product. */
 import type { CreatorPost } from './creator.ts';
 export const DEFAULT_BACKEND = 'http://127.0.0.1:18421';
-export const COLLECTOR_CAPABILITIES = ['detail'] as const;
+export const COLLECTOR_CAPABILITIES = ['detail', 'performance'] as const;
 export interface CollectorStatus {
   last_seen_at: string | null;
   supports_detail: boolean;
+  supports_performance?: boolean;
 }
 export interface BackendHealth {
   version?: string;

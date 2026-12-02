@@ -1,3 +1,4 @@
+import { syncPerformance } from './performance-sync.ts';
 import { COLLECTOR_CAPABILITIES, DEFAULT_BACKEND, normalizeBackend, taskUrl, type BackendHealth, type CollectionTask, type TaskResult } from './protocol.ts';
 const ALARM = 'rednote-creator-poll';
 const REQUEST_TIMEOUT = 15_000;
@@ -152,6 +153,7 @@ async function poll(): Promise<void> {
   }).finally(() => {
     polling = null;
     scheduleNextPoll(nextDelay);
+    void backendUrl().then(base => syncPerformance(request, base));
   });
   return polling;
 }
@@ -191,7 +193,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         active_task: active?.task.id || '', pending_results: (await pendingResults()).length,
         next_poll_at: nextPollAt, last_poll_at: lastPollAt, waiting_reason: waitingReason });
     } else if (message.type === 'SYNC_NOW') {
-      void poll(); respond({ ok: true });
+      void poll(); void syncPerformance(request, await backendUrl(), true); respond({ ok: true });
     } else if (message.type === 'OPEN_WORKSPACE') {
       await chrome.tabs.create({ url: (await backendUrl()) + '/' }); respond({ ok: true });
     } else { respond({ ok: false, error: 'unsupported_message' }); }

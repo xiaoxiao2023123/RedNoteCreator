@@ -48,7 +48,7 @@ flowchart TD
 
 ## 接口
 
-`GET /api/health`、`GET /api/creator/state`、`GET /api/creator/report`。健康接口包含 `collector:{last_seen_at:ISO|null,supports_detail:boolean}`，记录最近一次领取请求的能力声明，不证明某个扩展实例正在执行任务。
+`GET /api/health`、`GET /api/creator/state`、`GET /api/creator/report`。健康接口包含 `collector:{last_seen_at:ISO|null,supports_detail:boolean,supports_performance:boolean}`，记录最近一次领取请求的能力声明，不证明某个扩展实例正在执行任务。
 
 `POST /api/creator/setup` 绑定账号；`ingest` 接收 profile/posts/interactions；`discover` 创建或重试任务；`draft` 分析 title/body。写请求需要 `X-RedNoteCreator: 1`。
 
@@ -69,6 +69,20 @@ flowchart TD
 正常每日最多自身主页 1 个、搜索 3 个、同行主页 3 个逻辑任务；主页和搜索的手动重试还受到各任务类型每日 20 次上限约束，详情任务使用前述 14 次上限。默认间隔 60 秒，遇风控冷却 1 小时，崩溃页签任务过期失败。所有数字是项目策略，平台规则和网页可用性可能变化。
 
 ## 选择与限制
+
+### 每日表现链路（0.4）
+
+扩展独立的每日检查 → 本机 `GET /api/creator/performance-sync` → 核对已绑定后台账号 → 读取创作者表格及账号周期卡片 → `POST performance-snapshots` → SQLite 按账号/作品/北京时间采集日保存 → `GET performance` 提供稿件、主题、账号视图及有证据的本地建议。页面文本不执行，不读取 Cookie，不模拟其他用户的观看。
+
+`POST performance-settings` 控制每日采集及后台身份绑定；`POST performance-topic` 保存手动主题；`POST performance-sync-result` 持久记录成功或失败。所有路由沿用 Host/Origin/写请求头限制，网页脚本不能直接跨域写入，需经扩展后台转发。迟到的旧账号回执拒绝。
+
+每个指标独立保存 `value`、`cadence`、`as_of`，快照另存 `observed_at` 与 `source_url`。每日指标只在页面明确口径时设置截止时间；未知保持空。Dk 使用真实发布时间到该指标截止时间的 `[24k,24(k+1))` 小时窗口，不使用观察日冒充数据日。日常断档不插值、不回填为零。账号汇总保留平台统计周期，滚动周期快照不能相加。
+
+新表通过 `CREATE TABLE IF NOT EXISTS` 增量添加，原作品、模型和报告不迁移。全部真实指标留在用户数据目录，不写入代码仓库。主题初分和统计建议属于可解释的本地规则，与原模型报告分开展示。
+
+`performance_conversion.py` 对每次原始观察的曝光与笔记归因关注做配对：已知且相同 `as_of`、正曝光、非私稿才计算每千曝光关注；从不读取账号净增作为分子。D 窗口在完整历史中选择最早有效配对，不拼接独立挑选的两个指标。主题输出总关注/总曝光的加权值、逐篇中位数、排除原因和曝光集中度；按图文/视频、D 窗口和 `<1000`、`1000–4999`、`5000–19999`、`>=20000` 曝光档分层。每主题 3 篇只是候选提示门槛，不能表示显著性或因果；当前累计不同龄，始终只描述。
+
+每日最多尝试 3 次，非风控失败冷却 1 小时、风控或用尽尝试后次日再试；这是项目的保守策略。扩展原始回执持久化重试，旧日回执不会标记今日成功；有界 `last_coverage` 保存分页与拒收诊断。当前真实环境的完整翻页尚未验收成功，不得把导出基线或首屏自动采集当作全量成功。
 
 使用 FastAPI、Pydantic、SQLite、HTTPX 和原生 JS/TS。自动首轮由本机轻量调度线程推进，模型生成使用单工作线程，无向量库、任务中间件或爬虫集群。生成时冻结证据包和模型配置，按账号隔离报告。模型输入含所选标题、正文、标签、作者信息和创作方向，不含网页URL访问参数、Cookie或互动者明细；每篇正文最多前5000字符、合计最多7篇，输出上限9000 tokens。
 

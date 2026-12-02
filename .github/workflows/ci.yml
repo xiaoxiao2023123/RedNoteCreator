@@ -20,7 +20,7 @@ jobs:
       - run: python -m pip install -e '.[dev]'
       - run: pytest -q && ruff check src tests && mypy src/rednote_creator
       - run: npm ci && npx playwright install --with-deps chromium
-      - run: npm run test:ui
+      - run: npm test && npm run test:ui
       - run: npm ci && npm test && npm run build
         working-directory: extension
       - run: python -m build

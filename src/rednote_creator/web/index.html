@@ -27,7 +27,22 @@
       </details>
       <div id="coverage" class="metrics" aria-label="已采集数据"></div>
     </section>
-    <nav class="section-nav" aria-label="工作台章节"><a href="#research">模型分析与报告</a><a href="#data-debug">资料与调试</a></nav>
+    <nav class="section-nav" aria-label="工作台章节"><a href="#performance">发布表现与复盘</a><a href="#research">模型分析与报告</a><a href="#data-debug">资料与调试</a></nav>
+    <section class="panel" id="performance" aria-labelledby="performance-title">
+      <div class="section-heading"><div><p class="eyebrow">从单篇反馈，看到账号变化</p><h2 id="performance-title">发布表现与复盘</h2></div><div class="button-row"><button id="performance-sync" type="button" disabled>同步后台数据</button><button id="performance-refresh" class="secondary" type="button">刷新记录</button></div></div>
+      <p class="muted">按稿件、主题和账号查看表现。每天保存实际取得的数据，比较发布后第 1、3、7 天；没有采集到的历史保持空缺。</p>
+      <div class="performance-sync-bar"><label class="check-label"><input id="performance-auto" type="checkbox" disabled>每天自动保存</label><p id="performance-sync-status" role="status" aria-live="polite">正在读取同步状态…</p></div>
+      <p id="performance-feedback" class="muted" role="status" aria-live="polite"></p>
+      <details id="performance-binding"><summary>确认创作者后台账号</summary><p class="muted">先在同一个 Chrome 中登录<a href="https://creator.xiaohongshu.com/statistics/data-analysis" target="_blank" rel="noopener noreferrer">小红书创作者后台</a>。扩展会先核对后台首页的小红书号和显示名，再保存指标。请以后台实际显示为准；小红书号与主页链接中的账号 ID 不同。切换后台账号或改名后，请重新确认。</p><form id="performance-binding-form" class="form-grid"><label class="wide">后台右上角显示的账号名称<input id="performance-dashboard-name" maxlength="200" required autocomplete="off"></label><label class="wide">后台首页的小红书号<input id="performance-account-number" maxlength="100" required autocomplete="off" placeholder="小红书账号一栏的号码"><small>用于防止同名账号的数据混入；不是手机号，也不是主页链接中的 24 位 ID。</small></label><label class="check-label wide"><input id="performance-binding-confirm" type="checkbox" required>我确认这个后台属于当前工作台账号：<span id="performance-owner-name">尚未连接</span></label><div class="wide"><button id="performance-bind" type="submit" disabled>确认并保存</button></div></form></details>
+      <p class="subtle">自动保存需要 Chrome、扩展和本机服务运行，并且后台保持登录。电脑休眠或退出期间不会补造每日记录。每日采集和本地统计建议不会调用付费模型。</p>
+      <div class="performance-tabs" role="tablist" aria-label="表现分析层级"><button id="performance-tab-posts" type="button" role="tab" aria-selected="true" aria-controls="performance-posts" data-view="posts">稿件</button><button id="performance-tab-topics" type="button" role="tab" aria-selected="false" aria-controls="performance-topics" data-view="topics" tabindex="-1">不同主题</button><button id="performance-tab-account" type="button" role="tab" aria-selected="false" aria-controls="performance-account" data-view="account" tabindex="-1">整个账号</button></div>
+      <p id="performance-summary" class="muted"></p>
+      <div id="performance-posts" role="tabpanel" aria-labelledby="performance-tab-posts"><label>选择稿件<select id="performance-post-select"><option value="">等待后台数据</option></select></label><div id="performance-post-content"><p class="empty">连接并确认后台账号后，保存第一份真实快照。</p></div></div>
+      <div id="performance-topics" role="tabpanel" aria-labelledby="performance-tab-topics" hidden><label>比较窗口<select id="performance-topic-window"><option value="latest">各篇最近记录（累计，稿龄不同）</option><option value="1">发布后第 1 天</option><option value="3">发布后第 3 天</option><option value="7">发布后第 7 天</option></select></label><p class="subtle">同主题、同体裁分开比较。中位数表示一篇典型稿件的表现；每项只统计该指标有记录的稿件，不能代表所有观众的人均表现。默认主题是规则初分，可在稿件页修正。</p><div id="performance-topic-content"></div></div>
+      <div id="performance-account" role="tabpanel" aria-labelledby="performance-tab-account" hidden><div id="performance-account-content"></div></div>
+      <div class="group"><h3>下一篇怎么发，已有稿件怎么改</h3><p class="subtle">以下为实际统计驱动的本地建议，包含依据和可执行动作。正文深度改写仍可参考下方模型报告。</p><div id="performance-advice"><p class="empty">有真实后台记录后，再生成有依据的建议。</p></div></div>
+      <details class="group"><summary>数据时间与比较口径</summary><div id="performance-limitations"><p class="subtle">实时指标与每天更新的指标分别记录统计截止时间；未知截止时间不用于第 1、3、7 天比较。</p></div></details>
+    </section>
     <section class="panel" id="research">
       <p class="eyebrow">读作品，再给具体建议</p><h2>深度创作报告</h2>
       <p class="muted">模型阅读自己与同行的代表作品正文，逐篇分析定位、结构、差异，并给出本次重点稿件的修改方案。标题线索和正文覆盖会分开展示。</p>

@@ -91,6 +91,24 @@ async function main() {
       coverage: { own_posts: 12, own_bodies: 1, peer_posts: 8, peer_bodies: 0, peer_creators: 2 },
       sample: [{ ...post, source_id: "own:1", role: "own", creator_name: "测试博主", has_body: true, detail_read: true }, { ...post, source_id: "peer:1", role: "peer", creator_name: "测试同行", has_body: false, detail_read: false }],
     };
+    let performanceError = false;
+    let holdNextPerformance = false, releasePerformance, notifyPerformanceHeld, notifyPerformanceReleased;
+    const metric = (value, as_of = "2026-11-26T09:00:00Z", cadence = "realtime") => ({ value, as_of, cadence });
+    const performancePost = { ...post, content_type: "image", visibility: "public", topic: "实践方法", topic_source: "rule", observed_at: "2026-12-02T08:00:00Z", snapshot_count: 2,
+      metrics: { views: metric(300), likes: metric(0), collects: metric(20), avg_watch_seconds: metric(9, null, "daily") },
+      milestones: { "1": { status: "partial", metrics: { views: { ...metric(100), age_hours: 25 } } }, "3": { status: "missing", metrics: {} }, "7": { status: "pending", metrics: {} } },
+      history: [{ observed_at: "2026-11-26T09:00:00Z", metrics: { views: metric(100) } }, { observed_at: "2026-12-02T08:00:00Z", metrics: { views: metric(300) } }], advice: [] };
+    let performanceFixture = { owner_id: state.owner.creator_id,
+      sync: { owner_id: state.owner.creator_id, display_name: "测试博主", dashboard_display_name: "测试博主", dashboard_account_number: "123456789", enabled: true, due: false, status: "ok", last_success_at: "2026-12-02T08:00:00Z" },
+      posts: [performancePost], topics: [{ topic: "实践方法", content_type: "image", post_count: 1, metrics: { views: { median: 300, count: 1 }, collects: { median: 20, count: 1 }, avg_watch_seconds: { median: 9, count: 1 } }, milestones: { "1": { post_count: 1, metrics: { views: { median: 100, count: 1 } } }, "3": { post_count: 0, metrics: {} }, "7": { post_count: 0, metrics: {} } } }],
+      account: { observed_post_count: 1, snapshot_days: 2, latest_observed_at: "2026-12-02T08:00:00Z", post_totals: { views: { value: 300, count: 1, as_of: null } }, official_metrics: null, overall_avg_watch_seconds: null },
+      advice: [{ kind: "revise", title: "给案例补适用条件", reason: "有收藏，尚不能证明读完", action: "补充输入和限制", validation: "比较第 7 天收藏与具体提问", evidence: [{ ...post, metrics: { collects: 20 } }] }], limitations: ["单篇时长中位数不是账号观众人均"], milestone_basis: "按真实统计截止时间匹配" };
+    const unavailableConversion = { status: "excluded", per_1000: null, impressions: 1000, attributed_follows: 2, as_of: null, observed_at: "2026-12-02T08:00:00Z", age_hours: null, reason_codes: ["unknown_cutoff"], reason: "归因关注的统计截止时间未知", exposure_band: "1000_4999" };
+    performancePost.conversion = { current: unavailableConversion, d1: { ...unavailableConversion, status: "available", per_1000: 2, as_of: "2026-11-26T09:00:00Z", age_hours: 25, reason_codes: [], reason: "" }, d3: unavailableConversion, d7: { ...unavailableConversion, status: "pending" } };
+    const conversionTopic = { topic: "实践方法", content_type: "image", window: "current", post_count: 1, valid_count: 0, excluded_count: 1, excluded_reasons: [{ code: "unknown_cutoff", label: "统计截止时间未知", count: 1 }], impressions: 0, attributed_follows: 0, weighted_per_1000: null, median_per_1000: null, max_post_exposure_share: null, note_ids: [] };
+    performanceFixture.conversion = { metric_label: "千曝光归因关注", formula: "follows/impressions*1000", minimum_posts: 3,
+      windows: [{ key: "current", label: "当前" }, { key: "d1", label: "第1天" }, { key: "d3", label: "第3天" }, { key: "d7", label: "第7天" }], bands: [{ key: "1000_4999", label: "1000—4999 次曝光" }],
+      topics: [conversionTopic], strata: [{ content_type: "image", window: "current", exposure_band: "1000_4999", exposure_label: "1000—4999 次曝光", topics: [conversionTopic], status: "descriptive_only", conclusion: "累计稿龄不同，仅描述，不作主题优劣判断", candidate_topics: [] }], limitations: ["同曝光归一化不代表主题导致关注"] };
     const reference = { source_id: "own:1", quote: "<img src=x onerror=alert(1)> 测试引用", url: "https://malicious.example/ignored" };
     const reportFixture = {
       positioning: { summary: "深度测试：具体任务里的工具实测", evidence: [reference] },
@@ -117,6 +135,21 @@ async function main() {
         if (url.pathname.endsWith("/state") && stateError) {
           return route.fulfill({ status: 503, json: { detail: "测试服务暂不可用" } });
         }
+        if (url.pathname.endsWith("/performance")) {
+          if (performanceError) return route.fulfill({ status: 503, json: { detail: "测试快照服务暂不可用" } });
+          body = fixture.owner?.creator_id === state.owner.creator_id ? performanceFixture : { owner_id: fixture.owner?.creator_id || null, sync: { owner_id: fixture.owner?.creator_id, enabled: true, status: "needs_binding" }, posts: [], topics: [], account: {}, advice: [], limitations: [] };
+          if (holdNextPerformance) {
+            holdNextPerformance = false;
+            notifyPerformanceHeld();
+            await new Promise((resolve) => { releasePerformance = resolve; });
+            const response = await route.fulfill({ json: body });
+            notifyPerformanceReleased();
+            return response;
+          }
+        }
+        if (url.pathname.endsWith("/performance-settings")) { const payload = request.postDataJSON(); performanceFixture.sync = { ...performanceFixture.sync, ...payload }; body = performanceFixture.sync; }
+        if (url.pathname.endsWith("/performance-topic")) { const payload = request.postDataJSON(); performancePost.topic = payload.topic; performancePost.topic_source = "manual"; body = { ok: true }; }
+        if (url.pathname.endsWith("/performance-request-sync")) { performanceFixture.sync.status = "requested"; body = performanceFixture.sync; }
         if (url.pathname.endsWith("/draft")) body = {
           alignment: "与已采集的工具实践主题一致",
           expected_audience: ["实践者"],
@@ -168,6 +201,42 @@ async function main() {
     await page.getByRole("button", { name: "刷新数据" }).click();
     await page.getByText("测试博主 · 创作档案").waitFor();
     assert.equal(await page.locator("#discover").isDisabled(), true);
+    // Three performance levels preserve missing history and keep writes explicit.
+    await page.locator("#performance-summary").filter({ hasText: "1 篇已保存" }).waitFor();
+    assert.match(await page.locator("#performance-post-content").textContent(), /第 1 天.*第 3 天.*第 7 天/);
+    assert.match(await page.locator("#performance-post-content").textContent(), /该时点未采集/);
+    assert.match(await page.locator("#performance-post-content").textContent(), /尚未到观察窗口/);
+    assert.match(await page.locator("#performance-post-content").textContent(), /截止时间未知/);
+    assert.match(await page.locator("#performance-post-content .performance-conversion-row").textContent(), /千曝光归因关注.*待核实/);
+    assert.match(await page.locator("#performance-post-content .performance-conversion-row").textContent(), /稿龄 25.0 小时/);
+    assert.equal(await page.locator("#performance-post-select option").count(), 1);
+    await page.locator("#performance-post-content input[aria-label='稿件主题']").fill("个人实战");
+    await page.getByRole("button", { name: "保存主题", exact: true }).click();
+    await page.getByText("主题已保存，主题分组和建议已更新。", { exact: true }).waitFor();
+    assert.equal(performancePost.topic, "个人实战");
+    await page.locator("#performance-tab-topics").click();
+    assert.match(await page.locator("#performance-conversion").textContent(), /哪些主题更容易带来关注/);
+    assert.match(await page.locator("#performance-conversion").textContent(), /待核实/);
+    assert.match(await page.locator("#performance-conversion").textContent(), /统计截止时间未知/);
+    assert.equal((await page.locator("#performance-conversion").textContent()).includes("优先验证方向"), false);
+    await page.locator("#performance-exposure-band").selectOption("1000_4999");
+    assert.match(await page.locator("#performance-conversion").textContent(), /累计稿龄不同，仅描述/);
+    await page.locator("#performance-topic-window").selectOption("3");
+    assert.match(await page.locator("#performance-topic-content").textContent(), /无该时点记录/);
+    await page.locator("#performance-tab-account").click();
+    assert.match(await page.locator("#performance-account-content").textContent(), /不等于账号净增/);
+    assert.match(await page.locator("#performance-advice").textContent(), /如何验证：比较第 7 天/);
+    await page.locator("#performance-sync").click();
+    await page.getByText("已请求同步。保持 Chrome", { exact: false }).waitFor();
+    assert.ok(writes.includes("/api/creator/performance-request-sync"));
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
+    performanceError = true;
+    await page.locator("#performance-refresh").click();
+    await page.getByText("测试快照服务暂不可用", { exact: true }).waitFor();
+    performanceError = false;
+    await page.locator("#performance-refresh").click();
+    await page.waitForFunction(() => !document.getElementById("performance-feedback").textContent);
+    await page.locator("#performance-tab-posts").click();
     fixture = { ...state, report: { ...state.report, peers: [] }, tasks: [1, 2, 3].map((id) => ({ id: String(id), type: "search", status: "pending" })) };
     await page.getByRole("button", { name: "刷新数据" }).click();
     await page.getByText("已有 3 个采集任务排队", { exact: false }).waitFor();
@@ -219,6 +288,12 @@ async function main() {
     await page.getByRole("button", { name: "刷新数据" }).click();
     await page.waitForFunction(() => !document.getElementById("refresh").disabled);
     assert.equal(await page.locator("#goal").inputValue(), "尚未保存的新方向");
+    // Hold an old-owner snapshot response while the account changes.
+    const oldPerformanceHeld = new Promise((resolve) => { notifyPerformanceHeld = resolve; });
+    const oldPerformanceReleased = new Promise((resolve) => { notifyPerformanceReleased = resolve; });
+    holdNextPerformance = true;
+    await page.locator("#performance-refresh").click();
+    await oldPerformanceHeld;
     fixture = {
       ...state,
       owner: { ...state.owner, creator_id: "abcdef0123456789abcdef04", display_name: "切换账号测试", profile_url: "https://www.xiaohongshu.com/user/profile/abcdef0123456789abcdef04", goal: "另一个账号的方向" },
@@ -226,6 +301,17 @@ async function main() {
     await page.getByRole("button", { name: "刷新数据" }).click();
     await page.getByText("切换账号测试 · 创作档案").waitFor();
     assert.equal(await page.locator("#goal").inputValue(), "另一个账号的方向");
+    await page.locator("#performance-summary").filter({ hasText: "0 篇已保存" }).waitFor();
+    assert.equal(await page.locator("#performance-post-select option").count(), 1);
+    assert.equal((await page.locator("#performance-post-content").textContent()).includes(post.title), false);
+    assert.equal(await page.locator("#performance-sync").isDisabled(), true);
+    releasePerformance();
+    await oldPerformanceReleased;
+    // A fresh request after the old response also detects a stuck loading flag.
+    const freshPerformance = page.waitForResponse((response) => response.url().endsWith("/api/creator/performance"));
+    await page.locator("#performance-refresh").click();
+    await freshPerformance;
+    assert.equal((await page.locator("#performance-post-content").textContent()).includes(post.title), false);
     assert.match(await page.locator("#draft-result").textContent(), /账号已切换/);
     assert.equal(await page.locator("#draft-body").inputValue(), "先选择实际案例，再演示具体步骤。");
 

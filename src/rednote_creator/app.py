@@ -22,6 +22,7 @@ from rednote_creator.cli import default_data_dir
 from rednote_creator.database import Database
 from rednote_creator.llm import SettingsStore
 from rednote_creator.models import CreatorPost
+from rednote_creator.performance_api import create_performance_router
 from rednote_creator.research import ResearchService
 from rednote_creator.service import CreatorService
 
@@ -73,12 +74,14 @@ def create_app(data_dir: str | Path | None = None, *, task_interval_seconds: int
         research.close()
         database.close()
 
-    app = FastAPI(title="RedNoteCreator", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="RedNoteCreator", version="0.4.0", lifespan=lifespan)
     app.state.database = database
     app.state.creator_service = service
     app.state.research_service = research
     app.state.automatic_research = automatic
-    collector_status: dict[str, Any] = {"last_seen_at": None, "supports_detail": False}
+    collector_status: dict[str, Any] = {
+        "last_seen_at": None, "supports_detail": False, "supports_performance": False,
+    }
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -135,17 +138,20 @@ def create_app(data_dir: str | Path | None = None, *, task_interval_seconds: int
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"name": "RedNoteCreator", "version": "0.3.0", "status": "ok",
+        return {"name": "RedNoteCreator", "version": "0.4.0", "status": "ok",
                 "collector": dict(collector_status)}
 
     app.include_router(create_router(service, research, automatic))
+    app.include_router(create_performance_router(service))
 
     @app.get("/api/tasks/next")
     def next_task(capabilities: str = "") -> Response:
+        supported = set(capabilities.split(","))
         collector_status.update(last_seen_at=datetime.now(UTC).isoformat(),
-                                supports_detail=capabilities == "detail")
+                                supports_detail="detail" in supported,
+                                supports_performance="performance" in supported)
         owner_id = (service.owner() or {}).get("creator_id", "")
-        task = service.queue.next_pending(owner_id, allow_detail=capabilities == "detail")
+        task = service.queue.next_pending(owner_id, allow_detail="detail" in supported)
         if task is None:
             # Precise pacing delays should not be rounded up, but an idle queue
             # must not tell the extension to poll every second indefinitely.

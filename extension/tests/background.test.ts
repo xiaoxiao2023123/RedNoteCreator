@@ -26,7 +26,7 @@ function chromeStub(data: Record<string, unknown>) {
     alarms: { create(name: string, options: { when?: number; periodInMinutes?: number }) { alarms.push({ name, ...options }); }, onAlarm: { addListener(fn: (...args: any[]) => any) { listeners.alarm = fn; } } },
     runtime: {
       getURL(path: string) { return 'chrome-extension://test/' + path; },
-      getManifest() { return { version: '0.3.0' }; },
+      getManifest() { return { version: '0.4.0' }; },
       onInstalled: { addListener() {} }, onStartup: { addListener() {} },
       onMessage: { addListener(fn: (...args: any[]) => any) { listeners.message = fn; } },
     },
@@ -42,8 +42,8 @@ test('failed task receipts survive and are retried before claiming another task'
   const paths: string[] = [];
   let resultAttempts = 0; let claims = 0;
   globalThis.fetch = async (input, init) => {
-    const url = new URL(String(input)); paths.push(url.pathname);
-    if (url.pathname === '/api/tasks/next') assert.equal(url.searchParams.get('capabilities'), 'detail');
+    const url = new URL(String(input)); if (url.pathname === '/api/creator/performance-sync') return new Response(null, { status: 204 }); paths.push(url.pathname);
+    if (url.pathname === '/api/tasks/next') assert.equal(url.searchParams.get('capabilities'), 'detail,performance');
     assert.equal((init?.headers as Record<string, string>)['X-RedNoteCreator'], '1');
     if (url.pathname === '/api/tasks/result') {
       resultAttempts++;
@@ -114,8 +114,8 @@ test('task completion schedules the exact server wait and exposes it to the popu
     assert.equal(status.next_poll_at, alarm.when);
     assert.equal(status.waiting_reason, 'server_wait');
     assert.ok(status.last_poll_at >= before);
-    assert.equal(status.extension_version, '0.3.0');
-    assert.deepEqual(status.capabilities, ['detail']);
+    assert.equal(status.extension_version, '0.4.0');
+    assert.deepEqual(status.capabilities, ['detail', 'performance']);
     assert.equal(status.collector, null, 'an older health response is not a capability match');
     stub.listeners.alarm!({ name: 'rednote-creator-poll' });
     await until(() => stub.alarms.length === 2);
@@ -135,11 +135,12 @@ test('background dispatches detail jobs with their token and durably returns det
     return { task_id: target.id, status: 'ok', notes: [{ note_id: noteId, creator_id: 'author', creator_name: '作者', title: '公开详情', body: '', url: target.note_url, detail_read: true }] };
   };
   globalThis.fetch = async (input, init) => {
+    if (new URL(String(input)).pathname === '/api/creator/performance-sync') return new Response(null, { status: 204 });
     assert.equal((init?.headers as Record<string, string>)['X-RedNoteCreator'], '1');
     if (String(input).endsWith('/api/tasks/result')) { receipt = JSON.parse(String(init?.body)); return Response.json({ ok: true }); }
     const claimUrl = new URL(String(input));
     assert.equal(claimUrl.pathname, '/api/tasks/next');
-    assert.equal(claimUrl.searchParams.get('capabilities'), 'detail', 'detail jobs require an explicit client capability');
+    assert.equal(claimUrl.searchParams.get('capabilities'), 'detail,performance', 'detail jobs require an explicit client capability');
     if (claims++ === 0) return Response.json(target);
     return new Response(null, { status: 204, headers: { 'Retry-After': '60' } });
   };
@@ -166,12 +167,13 @@ test('status reports the running manifest and the observed server capability wit
   let offline = false;
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
+    if (url.pathname === '/api/creator/performance-sync') return new Response(null, { status: 204 });
     assert.equal((init?.headers as Record<string, string>)['X-RedNoteCreator'], '1');
     if (url.pathname === '/api/health') {
       if (offline) throw new Error('synthetic service offline');
       return Response.json(health);
     }
-    assert.equal(url.searchParams.get('capabilities'), 'detail');
+    assert.equal(url.searchParams.get('capabilities'), 'detail,performance');
     return new Response(null, { status: 204, headers: { 'Retry-After': '60' } });
   };
   const status = () => new Promise<any>(resolve => {
@@ -182,7 +184,7 @@ test('status reports the running manifest and the observed server capability wit
     await until(() => stub.alarms.length === 1);
     const legacy = await status();
     assert.equal(legacy.extension_version, '9.8.7', 'read the actual worker manifest, not a UI constant');
-    assert.deepEqual(legacy.capabilities, ['detail']);
+    assert.deepEqual(legacy.capabilities, ['detail', 'performance']);
     assert.equal(legacy.collector, null);
 
     for (const supportsDetail of [true, false]) {
@@ -198,6 +200,6 @@ test('status reports the running manifest and the observed server capability wit
     assert.equal(unavailable.collector, null, 'never reuse a stale server declaration after failure');
     assert.match(unavailable.error, /synthetic service offline/);
     assert.equal(unavailable.extension_version, '9.8.7');
-    assert.deepEqual(unavailable.capabilities, ['detail']);
+    assert.deepEqual(unavailable.capabilities, ['detail', 'performance']);
   } finally { globalThis.chrome = oldChrome; globalThis.fetch = oldFetch; }
 });
