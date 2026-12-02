@@ -57,3 +57,20 @@ test('bounded page fallback requires one unambiguous count before its own change
   assert.equal(cardValueFromPage('观看数\n环比\n+1%', '观看数'), null);
   assert.equal(cardValueFromPage('观看数 53 环比 +1%\n观看数 2 环比 +100%', '观看数'), null);
 });
+
+test('page identity ignores realtime counter updates and access URL noise', async () => {
+  const { pageIdentity } = await import('../src/performance.ts');
+  const headers = ['笔记基础信息', '观看'];
+  const first = [{ cells: ['合成稿 发布于2026-12-01 12:00', '10'] }];
+  assert.equal(pageIdentity(headers, first), pageIdentity(headers, [{ cells: [first[0]!.cells[0]!, '11'] }]));
+  assert.notEqual(pageIdentity(headers, first), pageIdentity(headers, [{ cells: ['另篇稿 发布于2026-12-01 12:00', '10'] }]));
+  assert.equal(
+    pageIdentity(headers, [{ cells: ['合成稿', '10'], detail_url: '/statistics/note-detail?noteId=synthetic&tracking=old' }]),
+    pageIdentity(headers, [{ cells: ['合成稿改名', '20'], detail_url: '/statistics/note-detail?tracking=new&noteId=synthetic' }]),
+  );
+});
+test('invalid calendar dates are rejected rather than normalized into another date', () => {
+  assert.equal(publishedTime('发布于2026-02-30 12:00'), null);
+  assert.equal(publishedTime('发布于2026-01-01 24:10'), null);
+  assert.equal(publishedTime('发布于2028-02-29 12:34:56'), '2028-02-29T12:34:56+08:00');
+});

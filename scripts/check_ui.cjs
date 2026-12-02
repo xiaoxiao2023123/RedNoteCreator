@@ -82,6 +82,7 @@ async function main() {
     const errors = [];
     const writes = [];
     const catalogPayloads = [];
+    let holdNextCatalog = false, releaseCatalog, notifyCatalogHeld;
     const external = [];
     let stateError = false;
     let holdNextState = false, releaseState, notifyStateHeld, notifyStateReleased;
@@ -192,7 +193,14 @@ async function main() {
           }
           body = modelSettings;
         }
-        if (url.pathname.endsWith("/model-catalog")) { catalogPayloads.push(request.postDataJSON()); body = { models: modelsCatalog, key_status: "provided", balance: [{ currency: "CNY", total_balance: "1.00" }] }; }
+        if (url.pathname.endsWith("/model-catalog")) {
+          catalogPayloads.push(request.postDataJSON());
+          if (holdNextCatalog) {
+            holdNextCatalog = false; notifyCatalogHeld();
+            await new Promise((resolve) => { releaseCatalog = resolve; });
+          }
+          body = { models: modelsCatalog, key_status: "provided", balance: [{ currency: "CNY", total_balance: "1.00" }] };
+        }
         if (url.pathname.endsWith("/model-test")) body = { ok: true, message: "模型连接测试成功", models: ["deepseek-flash"], balance: [{ currency: "CNY", total_balance: "1.00" }] };
         if (url.pathname.endsWith("/research-state")) {
           body = researchFixture;
@@ -405,7 +413,12 @@ async function main() {
     await page.locator("#model-key").fill("fixture-key-not-real");
     await page.locator("#model-save").click();
     assert.equal(writes.filter((url) => url.endsWith("/model-settings")).length, 0);
+    const catalogHeld = new Promise((resolve) => { notifyCatalogHeld = resolve; });
+    holdNextCatalog = true;
     await page.locator("#model-catalog").click();
+    await catalogHeld;
+    for (const id of ["model-provider", "model-name", "model-key", "model-save", "model-catalog"]) assert.equal(await page.locator(`#${id}`).isDisabled(), true);
+    releaseCatalog();
     await page.getByText("已读取 2 个可选模型", { exact: false }).waitFor();
     assert.equal(catalogPayloads[0].provider, "deepseek");
     assert.equal(catalogPayloads[0].model, undefined);

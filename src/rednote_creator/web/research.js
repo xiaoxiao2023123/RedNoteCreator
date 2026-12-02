@@ -16,6 +16,7 @@ let submitting = false;
 let renderedJob = "";
 let ownerGeneration = 0;
 let currentCatalog = [];
+let modelBusy = true;
 
 const node = (tag, text = "", className = "") => {
   const element = document.createElement(tag);
@@ -130,7 +131,7 @@ function renderReport(report, job, currentVersion) {
   const output = $("research-report");
   output.replaceChildren();
   if (isLegacyReport(report, job, currentVersion)) {
-    output.append(node("h3", "旧版报告，需要重新生成"), node("p", "旧报告采用逐篇解读，尚未按新版给出账号定位、同行入选理由和最近两篇的聚焦改稿。点击“重新分析”生成新版；查看此页不会重新调用模型。", "muted"));
+    output.append(node("h3", "旧版报告，需要重新生成"), node("p", "这份报告使用旧版分析约束，不能直接当作当前版本的定位和改稿结果。点击“重新分析”生成新版；查看此页不会重新调用模型。", "muted"));
     return;
   }
   // URLs come only from the server's source manifest, never from model prose.
@@ -212,7 +213,7 @@ function updateRunButton() {
   const running = research?.job?.status === "running" || ["dispatching", "running"].includes(automation?.status);
   const firstRoundPending = ["waiting_account", "preparing", "waiting_evidence"].includes(automation?.status) && !research?.job;
   $("research-run").hidden = !settings?.configured || firstRoundPending;
-  $("research-run").disabled = submitting || waitingModel || running || !research?.ready || !settings?.configured || dirty;
+  $("research-run").disabled = modelBusy || submitting || waitingModel || running || !research?.ready || !settings?.configured || dirty;
   $("research-run").textContent = waitingModel ? "等待其他分析完成" : running ? "模型分析进行中" : research?.job?.status === "failed" || automation?.status === "failed" ? "手动重试分析" : "重新分析";
   const destination = settings?.settings_saved ? modelLabel(settings.model) : "你明确选择并保存的模型服务";
   $("research-disclosure").textContent = `首轮分析会将所选作品的标题、正文、作者信息和创作方向发送至 ${destination}，可能产生服务商费用。刷新页面不会重复调用模型；失败后需手动重试。${dirty ? "当前编辑尚未保存。" : ""}`;
@@ -264,10 +265,13 @@ function syncProviderForm() {
   const provider = $("model-provider").value;
   $("model-base-field").hidden = !provider || provider === "deepseek";
   $("model-base").required = Boolean(provider && provider !== "deepseek");
-  $("model-name").disabled = !provider;
-  $("model-key").disabled = !provider;
-  $("model-catalog").disabled = !provider;
-  $("model-test").disabled = !settings?.configured;
+  $("model-provider").disabled = modelBusy;
+  $("model-base").disabled = modelBusy;
+  $("model-save").disabled = modelBusy;
+  $("model-name").disabled = modelBusy || !provider;
+  $("model-key").disabled = modelBusy || !provider;
+  $("model-catalog").disabled = modelBusy || !provider;
+  $("model-test").disabled = modelBusy || !settings?.configured;
   const saved = hasReusableKey();
   $("model-key").required = Boolean(provider && provider !== "ollama" && !saved);
   $("model-key").placeholder = saved ? "本机已保存；留空沿用" : provider === "ollama" ? "本地 Ollama 可留空" : "填写你自己的 API Key";
@@ -303,10 +307,17 @@ function renderSettings(data) {
 function modelPayload(forCatalog = false) {
   return modelRequest({ provider: $("model-provider").value, base_url: $("model-base").value, model: $("model-name").value, api_key: $("model-key").value }, forCatalog);
 }
+// Keep one model operation in flight so a late response cannot erase newer edits.
+async function withModelRequest(request) {
+  if (modelBusy) return;
+  modelBusy = true;
+  syncProviderForm(); updateRunButton();
+  try { await request(); }
+  catch (error) { message("model-status", errorText(error), true); }
+  finally { modelBusy = false; syncProviderForm(); updateRunButton(); }
+}
 async function saveAndStart() {
-  const button = $("model-save");
-  button.disabled = true;
-  try {
+  await withModelRequest(async () => {
     const data = await api("model-settings", { ...modelPayload(), auto_analyze: true });
     renderSettings(data);
     const status = data.automation?.status;
@@ -317,31 +328,25 @@ async function saveAndStart() {
       : "请查看报告区的当前进度。";
     message("model-status", `已保存 ${modelLabel(data.model)}。${outcome}`, status === "failed");
     await refreshResearch();
-  } catch (error) { message("model-status", errorText(error), true); }
-  finally { button.disabled = false; }
+  });
 }
 async function refreshCatalog() {
-  const button = $("model-catalog");
-  button.disabled = true;
-  const payload = modelPayload(true);
-  try {
+  await withModelRequest(async () => {
+    const payload = modelPayload(true);
     message("model-status", "正在读取服务提供的模型列表；不会保存配置或发送作品…");
     const result = await api("model-catalog", payload);
     if ($("model-provider").value !== payload.provider || normalizedBase($("model-base").value) !== normalizedBase(payload.base_url)) return;
     populateModels(result.models, $("model-name").value);
     const balance = rows(result.balance).map((item) => `${item.currency} ${item.total_balance}`).join("、");
     message("model-status", `已读取 ${rows(result.models).length} 个可选模型${balance ? ` · 余额：${balance}` : ""}。当前选择与输入的密钥保持不变。`);
-  } catch (error) { message("model-status", errorText(error), true); }
-  finally { button.disabled = false; }
+  });
 }
 async function testSavedConnection() {
-  $("model-test").disabled = true;
-  try {
+  await withModelRequest(async () => {
     const result = await api("model-test", {});
     const balance = rows(result.balance).map((item) => `${item.currency} ${item.total_balance}`).join("、");
     message("model-status", `${result.message || (result.ok ? "连接成功" : "连接失败")}${balance ? ` · 余额：${balance}` : ""}${dirty ? "。测试的是已保存配置；当前编辑尚未保存。" : ""}`, !result.ok);
-  } catch (error) { message("model-status", errorText(error), true); }
-  finally { $("model-test").disabled = false; }
+  });
 }
 $("model-form").addEventListener("input", () => { dirty = true; syncProviderForm(); updateRunButton(); });
 $("model-provider").addEventListener("change", () => {
@@ -395,6 +400,9 @@ window.addEventListener("rnc:owner-change", () => {
   message("research-ready", "正在检查正文覆盖…");
   updateRunButton(); void refreshResearch();
 });
-void api("model-settings").then(renderSettings).catch((error) => message("model-status", errorText(error), true));
+syncProviderForm();
+void api("model-settings").then(renderSettings)
+  .catch((error) => message("model-status", errorText(error), true))
+  .finally(() => { modelBusy = false; syncProviderForm(); updateRunButton(); });
 void refreshResearch();
 setInterval(() => { if (!document.hidden) void refreshResearch(); }, 5000);

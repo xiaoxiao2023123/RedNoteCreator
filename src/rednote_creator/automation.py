@@ -41,11 +41,12 @@ class AutomaticResearch:
 
     def arm(self) -> dict[str, Any]:
         """Saving twice does not purchase a second analysis for the same configuration."""
-        if self.research.settings.read().auto_analyze:
+        settings = self.research.settings.read()
+        if settings.auto_analyze and settings.public()["configured"]:
             with self.db.conn:
                 self.db.conn.execute(
                     "INSERT OR IGNORE INTO research_auto_activation VALUES(?,?)",
-                    (self._key(), datetime.now(UTC).isoformat()),
+                    (settings.configuration_key(), datetime.now(UTC).isoformat()),
                 )
         return self.state()
 
@@ -58,8 +59,14 @@ class AutomaticResearch:
             return {**result, "automation": self.arm(), "balance": catalog.get("balance", [])}
 
     def state(self) -> dict[str, Any]:
-        if (not self.research.settings.read().auto_analyze or not self.db.conn.execute(
-            "SELECT 1 FROM research_auto_activation WHERE config_key=?", (self._key(),)
+        try:
+            settings = self.research.settings.read()
+        except ValueError:
+            return {"status": "off", "message": "本机模型配置无法读取，请重新选择模型并保存设置"}
+        key = settings.configuration_key()
+        if (not settings.auto_analyze or not settings.public()["configured"]
+                or not self.db.conn.execute(
+            "SELECT 1 FROM research_auto_activation WHERE config_key=?", (key,)
         ).fetchone()):
             return {"status": "off", "message": "保存模型设置后，将自动完成首次分析。"}
         owner = self._owner()
@@ -68,7 +75,7 @@ class AutomaticResearch:
                     "message": "模型已就绪，等待连接自己的小红书账号。"}
         row = self.db.conn.execute(
             "SELECT status,message FROM research_auto WHERE owner_id=? AND config_key=?",
-            (owner, self._key()),
+            (owner, key),
         ).fetchone()
         if row:
             return {"status": row[0], "message": row[1]}
@@ -152,11 +159,12 @@ class AutomaticResearch:
                              owner=owner, key=key)
                 return
             # Reserve before submitting. A crash never silently replays a paid request.
-            if owner != self._owner():
+            if owner != self._owner() or key != self._key():
                 return
             self._update("dispatching", "正在提交首次正文分析。", owner=owner, key=key)
             try:
-                self.attach(self.research.start(expected_owner=owner), owner=owner, key=key)
+                self.attach(self.research.start(expected_owner=owner, expected_config_key=key),
+                            owner=owner, key=key)
             except ResearchBusy as exc:
                 self._update("waiting_model", str(exc), owner=owner, key=key)
             except ValueError as exc:

@@ -95,7 +95,13 @@ class SettingsStore:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._lock = threading.RLock()
-        self._catalogs: dict[tuple[str, str], list[dict[str, str]]] = {}
+        self._catalogs: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+
+    @staticmethod
+    def _catalog_key(settings: ModelSettings) -> tuple[str, str, str]:
+        # Available models belong to credentials, not merely to an API host.
+        credential = hashlib.sha256(settings.api_key.get_secret_value().encode()).hexdigest()
+        return settings.provider, settings.base_url, credential
 
     def public(self) -> dict[str, Any]:
         with self._lock:
@@ -107,10 +113,10 @@ class SettingsStore:
                     "settings_error": "本机模型配置无法读取，请重新选择模型并保存设置",
                 }
             result = {**settings.public(), "settings_saved": self.path.is_file()}
-        result["models_catalog"] = self._catalogs.get(
-            (settings.provider, settings.base_url), result["models_catalog"],
-        )
-        return result
+            result["models_catalog"] = self._catalogs.get(
+                self._catalog_key(settings), result["models_catalog"],
+            )
+            return result
 
     def resolve(self, requested: ModelSettings) -> ModelSettings:
         """Resolve a blank key without saving or sending a generation request."""
@@ -127,7 +133,8 @@ class SettingsStore:
     def catalog(self, requested: ModelSettings) -> dict[str, Any]:
         settings = self.resolve(requested)
         result = ModelClient(settings).catalog()
-        self._catalogs[(settings.provider, settings.base_url)] = result["models"]
+        with self._lock:
+            self._catalogs[self._catalog_key(settings)] = result["models"]
         return {**result, "key_status": "validated" if settings.api_key.get_secret_value()
                 else "not_required"}
 

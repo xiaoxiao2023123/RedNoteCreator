@@ -158,3 +158,40 @@ test('replaying a previous-day outbox never marks today successful and then chec
     assert.deepEqual(fake.removed, [31]); assert.equal(fake.data.performance_pending, undefined);
   } finally { globalThis.chrome = previous; }
 });
+
+test('an interrupted previous account cannot permanently block the current account', async () => {
+  const fake = stub({ performance_active: { base, owner_id: 'old-owner', tab_id: 31 } });
+  const previous = globalThis.chrome; globalThis.chrome = fake.chrome as any; let checkedCurrent = false;
+  try {
+    const { syncPerformance } = await import('../src/performance-sync.ts?stale-interrupted');
+    await syncPerformance(async (_base, path) => {
+      if (path.endsWith('result')) throw new Error(path + ': HTTP 422');
+      checkedCurrent = true; return Response.json({ ...due, enabled: false });
+    }, base, true);
+    assert.equal(checkedCurrent, true);
+    assert.equal(fake.data.performance_active, undefined);
+    assert.equal(fake.data.performance_rejected[0].owner_id, 'old-owner');
+  } finally { globalThis.chrome = previous; }
+});
+test('failure receipts survive a backend outage without starting another capture', async () => {
+  const fake = stub(); const previous = globalThis.chrome; globalThis.chrome = fake.chrome as any;
+  fake.chrome.tabs.sendMessage = async () => ({ ok: false, error: 'login_required' });
+  let offline = true; let failure: any;
+  try {
+    const { syncPerformance } = await import('../src/performance-sync.ts?failure-outage');
+    const request = async (_base: string, path: string, payload?: any) => {
+      if (path.endsWith('result')) {
+        if (offline) throw new Error('backend offline');
+        failure = payload; return Response.json({});
+      }
+      return Response.json({ ...due, enabled: offline });
+    };
+    await syncPerformance(request, base, true);
+    assert.match(fake.data.performance_active.error, /login_required/);
+    offline = false; await syncPerformance(request, base, true);
+    assert.equal(fake.data.performance_active, undefined);
+    assert.equal(failure.status, 'login_required');
+    assert.match(failure.error, /login_required/);
+    assert.deepEqual(fake.opened, [home], 'recover the previous receipt before another capture');
+  } finally { globalThis.chrome = previous; }
+});

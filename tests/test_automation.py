@@ -310,7 +310,7 @@ def test_disabled_or_missing_credentials_never_submit_generation(
     automatic.research.settings.save(ModelSettings())
     automatic.arm()
     automatic.tick()
-    assert automatic.state()["status"] == "failed"
+    assert automatic.state()["status"] == "off"
     assert automatic.db.conn.execute("SELECT count(*) FROM research_jobs").fetchone()[0] == 0
 
 
@@ -382,3 +382,63 @@ def test_own_only_generation_waits_for_bounded_collection_then_runs_once(
     assert "没有生成虚构同行比较" in json.dumps(job, ensure_ascii=False)
     automatic.tick()
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("already_complete", [False, True])
+def test_damaged_configuration_recovers_without_losing_first_run_identity(
+    automatic: AutomaticResearch, monkeypatch: pytest.MonkeyPatch, already_complete: bool,
+) -> None:
+    calls = []
+
+    def generate(_: ModelClient, system: str, pack: dict[str, Any]) -> tuple[dict, dict]:
+        calls.append(pack)
+        return valid_report(pack["posts"]), {}
+
+    monkeypatch.setattr(ModelClient, "generate", generate)
+    automatic.configure(local_settings())
+    if already_complete:
+        automatic.tick()
+        assert finish(automatic)["status"] == "complete"
+    automatic.research.settings.path.write_text("invalid synthetic-private-credential")
+    assert automatic.state()["status"] == "off"
+    snapshot = automatic.research.state()
+    assert snapshot["settings_error"]
+    assert "synthetic-private" not in json.dumps(snapshot)
+    if already_complete:
+        assert snapshot["job"]["report"]
+        assert snapshot["job"]["stale"]
+    for _ in range(3):
+        automatic.tick()
+    assert len(calls) == int(already_complete)
+    automatic.configure(local_settings())
+    automatic.tick()
+    assert finish(automatic)["status"] == "complete"
+    assert not automatic.research.state()["settings_error"]
+    assert len(calls) == 1
+
+
+def test_model_switch_during_preparation_cannot_dispatch_a_different_configuration(
+    automatic: AutomaticResearch, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    automatic.configure(local_settings())
+    original = automatic.research.state
+
+    def changed_state() -> dict[str, Any]:
+        snapshot = original()
+        automatic.research.settings.save(local_settings("another"))
+        return snapshot
+
+    monkeypatch.setattr(automatic.research, "state", changed_state)
+    automatic.tick()
+    assert automatic.db.conn.execute("SELECT count(*) FROM research_jobs").fetchone()[0] == 0
+
+
+def test_submission_rechecks_model_identity_before_creating_a_paid_job(
+    automatic: AutomaticResearch,
+) -> None:
+    automatic.configure(local_settings())
+    previous_key = automatic._key()
+    automatic.research.settings.save(local_settings("another"))
+    with pytest.raises(ValueError, match="模型配置已切换"):
+        automatic.research.start(expected_owner="owner", expected_config_key=previous_key)
+    assert automatic.db.conn.execute("SELECT count(*) FROM research_jobs").fetchone()[0] == 0

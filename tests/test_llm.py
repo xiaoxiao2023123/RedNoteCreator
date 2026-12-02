@@ -495,3 +495,29 @@ def test_corrupt_saved_file_does_not_appear_as_a_selected_model_or_leak_its_cont
         assert response.json()["settings_saved"] is False
         assert response.json()["automation"]["status"] == "off"
         assert SECRET not in response.text
+        research = client.get("/api/creator/research-state")
+        assert research.status_code == 200
+        assert research.json()["settings_error"]
+        assert research.json()["automation"]["status"] == "off"
+        assert SECRET not in research.text
+
+
+def test_available_model_catalog_is_scoped_to_credentials_not_only_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = SettingsStore(tmp_path / "model.json")
+    first = settings()
+    second = settings().model_copy(update={"api_key": SecretStr("another-synthetic-key")})
+    store.save(first)
+
+    def catalog(client: ModelClient) -> dict[str, Any]:
+        model = "first-model" if client.settings.api_key == first.api_key else "second-model"
+        return {"models": [{"id": model, "name": model}]}
+
+    monkeypatch.setattr(ModelClient, "catalog", catalog)
+    store.catalog(first)
+    assert store.catalog(second)["models"][0]["id"] == "second-model"
+    assert store.public()["models_catalog"][0]["id"] == "first-model"
+    store.save(second)
+    assert store.public()["models_catalog"][0]["id"] == "second-model"
+    assert "another-synthetic-key" not in repr(store._catalogs)

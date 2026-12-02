@@ -28,12 +28,7 @@ def create_router(service: CreatorService, research: ResearchService,
 
     @router.get("/model-settings")
     def model_settings() -> dict[str, Any]:
-        settings = research.settings.public()
-        automation = (
-            {"status": "off", "message": settings["settings_error"]}
-            if settings.get("settings_error") else research.automation_status()
-        )
-        return {**settings, "automation": automation}
+        return {**research.settings.public(), "automation": research.automation_status()}
 
     @router.post("/model-settings")
     def save_model(payload: ModelSettingsRequest) -> dict[str, Any]:

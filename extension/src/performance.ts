@@ -30,7 +30,22 @@ export function publishedTime(raw: string): string | null {
   const value = `${y}-${m!.padStart(2, '0')}-${d!.padStart(2, '0')}T${h!.padStart(2, '0')}:${min}:00+08:00`;
   // The visible table commonly omits seconds. Preserve its minute precision.
   const exact = sec ? value.replace(':00+08', `:${sec}+08`) : value;
-  return Number.isFinite(Date.parse(exact)) ? exact : null;
+  const parsed = new Date(exact);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const local = new Date(parsed.getTime() + 8 * 3600000).toISOString().slice(0, 19);
+  return local === exact.slice(0, 19) ? exact : null;
+}
+/** Row identity excludes realtime counters: a metric update is not a page change. */
+export function pageIdentity(headers: string[], rows: VisibleRow[]): string {
+  const index = headers.findIndex(header => /笔记基础信息|笔记标题/.test(header));
+  return JSON.stringify(rows.map(row => {
+    try {
+      const url = new URL(row.detail_url || '', 'https://creator.xiaohongshu.com');
+      const id = url.searchParams.get('noteId');
+      if (url.hostname === 'creator.xiaohongshu.com' && id) return id;
+    } catch { /* The visible title/date remain the fallback identity. */ }
+    return row.cells[index < 0 ? 0 : index] || '';
+  }));
 }
 export function metricValue(key: string, value: number, observedAt: string): Metric {
   if (['views', 'likes'].includes(key)) return { value, as_of: observedAt, cadence: 'realtime' };

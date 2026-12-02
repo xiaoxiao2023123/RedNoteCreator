@@ -153,7 +153,8 @@ async function poll(): Promise<void> {
   }).finally(() => {
     polling = null;
     scheduleNextPoll(nextDelay);
-    void backendUrl().then(base => syncPerformance(request, base));
+    void backendUrl().then(base => syncPerformance(request, base))
+      .catch((error: unknown) => { lastError = String(error); });
   });
   return polling;
 }

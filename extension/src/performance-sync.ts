@@ -44,13 +44,29 @@ async function deliver(request: Request, item: PendingSnapshot): Promise<boolean
   await chrome.storage.local.remove('performance_error');
   return currentDay;
 }
+async function quarantine(record: object, error: unknown): Promise<void> {
+  const saved = await chrome.storage.local.get('performance_rejected');
+  const rejected = Array.isArray(saved.performance_rejected) ? saved.performance_rejected : [];
+  rejected.push({ ...record, error: String(error), rejected_at: new Date().toISOString() });
+  await chrome.storage.local.set({ performance_rejected: rejected.slice(-10) });
+}
 async function run(request: Request, base: string): Promise<void> {
   const outbox = await chrome.storage.local.get('performance_pending');
   const interrupted = await chrome.storage.local.get('performance_active');
   if (interrupted.performance_active) {
-    const previous = interrupted.performance_active as { base: string; owner_id: string; tab_id?: number };
+    const previous = interrupted.performance_active as { base: string; owner_id: string; tab_id?: number; error?: string; status?: 'failed' | 'login_required' | 'rate_limited' };
     if (previous.tab_id !== undefined) await chrome.tabs.remove(previous.tab_id).catch(() => {});
-    if (!outbox.performance_pending) await request(previous.base, RESULT_PATH, { owner_id: previous.owner_id, status: 'failed', error: 'extension_worker_restarted' });
+    if (!outbox.performance_pending) {
+      try {
+        await request(previous.base, RESULT_PATH, {
+          owner_id: previous.owner_id, status: previous.status || 'failed',
+          error: previous.error || 'extension_worker_restarted',
+        });
+      } catch (error) {
+        if (!/HTTP 422/.test(String(error))) throw error;
+        await quarantine(previous, error);
+      }
+    }
     await chrome.storage.local.remove('performance_active');
   }
   if (outbox.performance_pending) {
@@ -59,10 +75,7 @@ async function run(request: Request, base: string): Promise<void> {
       if (!/HTTP 422/.test(String(error))) throw error;
       // A stale account or invalid payload cannot block the next account forever.
       // Preserve the rejected receipt locally for diagnosis; network failures stay retryable.
-      const saved = await chrome.storage.local.get('performance_rejected');
-      const rejected = Array.isArray(saved.performance_rejected) ? saved.performance_rejected : [];
-      rejected.push({ ...outbox.performance_pending, error: String(error), rejected_at: new Date().toISOString() });
-      await chrome.storage.local.set({ performance_rejected: rejected.slice(-10) });
+      await quarantine(outbox.performance_pending, error);
       await chrome.storage.local.remove('performance_pending');
     }
   }
@@ -70,7 +83,7 @@ async function run(request: Request, base: string): Promise<void> {
   if (response.status === 204) return;
   const status = await response.json() as SyncStatus;
   if (!status.enabled || !status.due || !status.owner_id || !status.dashboard_display_name || !status.dashboard_account_number) return;
-  let tabId: number | undefined; let staged = false;
+  let tabId: number | undefined; let staged = false; let retainInterrupted = false;
   await chrome.storage.local.set({ performance_active: { base, owner_id: status.owner_id } });
   try {
     if (!await chrome.permissions.contains({ origins: ['https://creator.xiaohongshu.com/*'] })) throw new Error('creator_host_permission_missing: 请重新加载扩展并确认创作者后台访问权限。');
@@ -103,12 +116,17 @@ async function run(request: Request, base: string): Promise<void> {
     if (!staged) {
       const message = String(error);
       const result = /rate_limited/.test(message) ? 'rate_limited' : /login_required/.test(message) ? 'login_required' : 'failed';
+      retainInterrupted = true;
+      await chrome.storage.local.set({ performance_active: {
+        base, owner_id: status.owner_id, tab_id: tabId, status: result, error: message.slice(0, 500),
+      } });
       await request(base, RESULT_PATH, { owner_id: status.owner_id, status: result, error: message.slice(0, 500) });
+      retainInterrupted = false;
     }
     throw error;
   } finally {
     if (tabId !== undefined) await chrome.tabs.remove(tabId).catch(() => {});
-    await chrome.storage.local.remove('performance_active');
+    if (!retainInterrupted) await chrome.storage.local.remove('performance_active');
   }
 }
 export function syncPerformance(request: Request, base: string, force = false): Promise<void> {

@@ -1,21 +1,21 @@
+export const isVisible = (element: Element): boolean => element.getClientRects().length > 0;
+
 /** Locate the visible page jumper without relying on framework class names. */
 export function findPageJumper(doc: Document): HTMLInputElement | null {
-  const visible = (element: Element): boolean => element.getClientRects().length > 0;
   for (const input of doc.querySelectorAll('input')) {
-    if (!visible(input) || input.disabled || input.readOnly) continue;
+    if (!isVisible(input) || input.disabled || input.readOnly) continue;
     // Start at the parent: the input itself may also have a pagination class.
     let region = input.parentElement;
     for (let depth = 0; region && depth < 5; depth++, region = region.parentElement) {
       if (region.tagName === 'BODY' || region.tagName === 'HTML') break;
       const text = region.innerText.trim();
-      if (visible(region) && text.length <= 200 && /跳至\s*\d*\s*页/.test(text)) return input;
+      if (isVisible(region) && text.length <= 200 && /跳至\s*\d*\s*页/.test(text)) return input;
     }
   }
   return null;
 }
 
 const PAGINATION = '[class*="pagination" i],nav[aria-label*="分页"],[role="navigation"][aria-label*="分页"]';
-const isVisible = (element: Element): boolean => element.getClientRects().length > 0;
 function paginationRegions(doc: Document): HTMLElement[] {
   return [...doc.querySelectorAll(PAGINATION)].slice(0, 50).filter((element): element is HTMLElement =>
     isVisible(element) && element.tagName !== 'INPUT' && element.tagName !== 'BODY'
@@ -33,6 +33,22 @@ function unavailable(element: HTMLElement, region: HTMLElement): boolean {
     if (current === region) break;
   }
   return false;
+}
+/** Restrict next-page controls to pagination, excluding unrelated tours or forms. */
+export function findNextPage(doc: Document): HTMLElement | null {
+  for (const region of paginationRegions(doc)) {
+    const candidates = [region, ...region.querySelectorAll('button,li,a,[role="button"],[class*="next" i]')];
+    for (const element of candidates) {
+      if (!isVisible(element) || unavailable(element as HTMLElement, region)) continue;
+      const label = (element.getAttribute('aria-label') || element.getAttribute('title')
+        || element.textContent || '').trim();
+      if (/^(下一页|Next)$/i.test(label)
+        || /(?:^|\s)[\w-]*pagination[\w-]*next(?:\s|$)/i.test(String(element.className))) {
+        return element as HTMLElement;
+      }
+    }
+  }
+  return null;
 }
 /** Click only a literal page number inside a visible pagination region, never a data cell. */
 export function findPageNumber(doc: Document, page: number): HTMLElement | null {

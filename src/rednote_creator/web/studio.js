@@ -257,7 +257,11 @@ submit("draft-form", async () => {
     const result = await api("/draft", { title: $("draft-title").value, body: $("draft-body").value });
     if (ownerId !== displayedOwnerId) return;
     $("draft-result").replaceChildren(node("h3", "与当前定位的关系"), node("p", result.alignment), node("p", `可能吸引：${(result.expected_audience || []).join("、") || "证据不足"}`, "muted"), suggestions(result.suggestions), node("h3", "参考作品"), evidence(result.references), lines(result.limitations));
-  } catch (error) { $("draft-result").replaceChildren(node("p", "分析未完成，草稿仍保留，请重试。", "empty")); throw error; }
+  } catch (error) {
+    if (ownerId !== displayedOwnerId) return;
+    $("draft-result").replaceChildren(node("p", "分析未完成，草稿仍保留，请重试。", "empty"));
+    throw error;
+  }
 });
 submit("import-form", async () => {
   const file = $("import-file").files[0];

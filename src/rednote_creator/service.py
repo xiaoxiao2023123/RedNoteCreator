@@ -15,7 +15,13 @@ from pydantic import ValidationError
 
 from rednote_creator import activity
 from rednote_creator.activity import publication_time
-from rednote_creator.analysis import audience, compare_peers, draft_advice, profile
+from rednote_creator.analysis import (
+    audience,
+    compare_peers,
+    discovery_keywords,
+    draft_advice,
+    profile,
+)
 from rednote_creator.models import CreatorPost, CreatorProfile, Draft, IngestBatch
 
 if TYPE_CHECKING:
@@ -510,12 +516,7 @@ class CreatorService:
                 "message": "先连接自己的小红书主页。",
             }
         portrait = profile(own)
-        keywords = [entry["label"] for entry in portrait["topics"][:3]]
-        if not keywords:
-            # Unrecognized topics must still discover peers; use bounded public titles.
-            keywords = list(dict.fromkeys(post["title"][:40] for post in own if post.get("title")))[
-                :3
-            ]
+        keywords = discovery_keywords(own)
         jobs: list[tuple[str, dict[str, Any]]] = [
             (
                 "creator",

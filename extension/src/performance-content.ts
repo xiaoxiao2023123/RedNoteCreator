@@ -1,14 +1,13 @@
-import { findPageJumper, findPageNumber, paginationDiagnostics } from './performance-dom.ts';
-import { accountNumber, accountPeriod, assertIdentity, cardValue, cardValueFromPage, offsetDay, parseRows, shanghaiDate, type PerformancePost, type Metric } from './performance.ts';
+import { findNextPage, findPageJumper, findPageNumber, isVisible, paginationDiagnostics } from './performance-dom.ts';
+import { accountNumber, accountPeriod, assertIdentity, cardValue, cardValueFromPage, offsetDay, pageIdentity, parseRows, shanghaiDate, type PerformancePost, type Metric } from './performance.ts';
 import { classifyPageFailure } from './protocol.ts';
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const visible = (element: Element): boolean => !!(element as HTMLElement).getClientRects().length;
 function tableRows(): { headers: string[]; rows: { cells: string[]; detail_url?: string }[]; expected: number | null } {
-  const tables = [...document.querySelectorAll('table')].filter(visible);
+  const tables = [...document.querySelectorAll('table')].filter(isVisible);
   const table = tables.find(t => /笔记基础信息|笔记标题/.test(t.innerText));
   if (!table) throw new Error('dashboard_table_not_ready');
   const headers = [...table.querySelectorAll('thead th')].map(c => c.textContent?.trim() || '');
-  const rows = [...table.querySelectorAll('tbody tr')].filter(visible).map(tr => ({
+  const rows = [...table.querySelectorAll('tbody tr')].filter(isVisible).map(tr => ({
     cells: [...tr.querySelectorAll('td')].map(c => (c as HTMLElement).innerText.trim()),
     detail_url: [...tr.querySelectorAll('a[href]')].find(a => a.textContent?.includes('分析详情'))?.getAttribute('href') || undefined,
   }));
@@ -28,7 +27,8 @@ async function settle(previous?: string): Promise<ReturnType<typeof tableRows>> 
     if (failure) throw new Error(failure);
     try {
       const table = tableRows(); const key = JSON.stringify(table);
-      if (key === last && key !== previous && !/加载中/.test(document.body.innerText)) stable++;
+      if (key === last && pageIdentity(table.headers, table.rows) !== previous
+        && !/加载中/.test(document.body.innerText)) stable++;
       else stable = 0;
       if (stable >= 2) return table;
       last = key;
@@ -37,7 +37,7 @@ async function settle(previous?: string): Promise<ReturnType<typeof tableRows>> 
   throw new Error('dashboard_table_timeout');
 }
 function dateInputs(): HTMLInputElement[] {
-  return [...document.querySelectorAll('input')].filter(input => visible(input) && /^20\d{2}-\d{2}-\d{2}$/.test(input.value));
+  return [...document.querySelectorAll('input')].filter(input => isVisible(input) && /^20\d{2}-\d{2}-\d{2}$/.test(input.value));
 }
 async function dateRange(): Promise<void> {
   const inputs = dateInputs();
@@ -56,17 +56,8 @@ async function dateRange(): Promise<void> {
   await settle();
   if (dateInputs().some((input, i) => input.value !== values[i])) throw new Error('dashboard_date_filter_not_applied');
 }
-function nextPage(): HTMLElement | null {
-  const candidates = [...document.querySelectorAll('button,li,a,[role="button"],[class*="pagination"]')];
-  const next = candidates.find(el => visible(el) && (
-    /^(下一页|Next)$/.test((el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || '').trim())
-    || /(?:^|\s)[\w-]*pagination[\w-]*next(?:\s|$)/i.test(el.className)
-  ));
-  if (!next || next.getAttribute('aria-disabled') === 'true' || next.hasAttribute('disabled') || /disabled/.test(next.className)) return null;
-  return next as HTMLElement;
-}
 function advancePage(page: number): boolean {
-  const next = nextPage();
+  const next = findNextPage(document);
   if (next) { next.click(); return true; }
   const numbered = findPageNumber(document, page);
   if (numbered) { numbered.click(); return true; }
@@ -89,7 +80,7 @@ async function notes(name: string): Promise<Record<string, unknown>> {
   let state = await settle(); const signatures = new Set<string>();
   for (; pages < 20;) {
     guard(name);
-    const signature = JSON.stringify(state);
+    const signature = pageIdentity(state.headers, state.rows);
     if (signatures.has(signature)) { errors.push('pagination_repeated_page'); break; }
     signatures.add(signature); pages++;
     const captured = parseRows(state.headers, state.rows, new Date().toISOString());
@@ -105,7 +96,7 @@ async function notes(name: string): Promise<Record<string, unknown>> {
   return { posts: [...result.values()], coverage: { complete, pages, expected_posts: expected, collected_posts: result.size, errors } };
 }
 function accountMetric(label: string, signed = false): number | null {
-  const el = [...document.querySelectorAll('span,div,p')].find(e => visible(e) && e.children.length === 0 && e.textContent?.trim() === label);
+  const el = [...document.querySelectorAll('span,div,p')].find(e => isVisible(e) && e.children.length === 0 && e.textContent?.trim() === label);
   let parent = el?.parentElement;
   for (let depth = 0; parent && depth < 3; depth++, parent = parent.parentElement) {
     const value = cardValue(parent.innerText, label, signed);

@@ -158,3 +158,29 @@ def test_peer_comparison_exposes_activity_and_does_not_hide_unknown_dates(
     assert {peer["creator_id"]: peer["activity"] for peer in result} == {
         "recent": "active", "unknown": "unknown", "old": "no_recent_evidence",
     }
+
+
+def test_peer_search_combines_topic_and_personal_form_without_tag_pollution() -> None:
+    from rednote_creator.analysis import discovery_keywords, post_topics
+
+    posts = [
+        {"note_id": "a", "title": "我的算法工作日常", "body": "今天复盘推荐系统实验。"},
+        {"note_id": "b", "title": "工作记录", "body": "我还在调整算法，记录过程。"},
+    ]
+    queries = discovery_keywords(posts)
+    assert len(queries) <= 3
+    assert queries[0].endswith(" 工作日常")
+    assert any(" " not in query for query in queries), "retain a broad recall query"
+    life = {"title": "养猫生活", "body": "记录小猫。 #AI[话题]# #LLM", "tags": ["AI", "LLM"]}
+    assert "AI与智能体" not in post_topics(life)
+    assert all("ai" not in query.lower() and "llm" not in query.lower()
+               for query in discovery_keywords([life]))
+
+
+def test_peer_search_technical_content_stays_technical_and_unknown_uses_title() -> None:
+    from rednote_creator.analysis import discovery_keywords
+
+    assert discovery_keywords([]) == []
+    queries = discovery_keywords([{"title": "AI评测论文", "body": "实验结果与对比"}])
+    assert all("日常" not in query for query in queries)
+    assert discovery_keywords([{"title": "古琴弦外之音"}]) == ["古琴弦外之音"]

@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from rednote_creator import __version__
 from rednote_creator.api import create_router
 from rednote_creator.automation import AutomaticResearch
 from rednote_creator.cli import default_data_dir
@@ -74,7 +75,7 @@ def create_app(data_dir: str | Path | None = None, *, task_interval_seconds: int
         research.close()
         database.close()
 
-    app = FastAPI(title="RedNoteCreator", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="RedNoteCreator", version=__version__, lifespan=lifespan)
     app.state.database = database
     app.state.creator_service = service
     app.state.research_service = research
@@ -138,7 +139,7 @@ def create_app(data_dir: str | Path | None = None, *, task_interval_seconds: int
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"name": "RedNoteCreator", "version": "0.4.0", "status": "ok",
+        return {"name": "RedNoteCreator", "version": __version__, "status": "ok",
                 "collector": dict(collector_status)}
 
     app.include_router(create_router(service, research, automatic))

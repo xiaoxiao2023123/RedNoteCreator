@@ -173,8 +173,37 @@ def expected_audience(post: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def post_topics(post: dict[str, Any]) -> list[str]:
-    text = str(post.get("title", "")) + " " + str(post.get("body", ""))
-    return list(dict.fromkeys(labels(text, TOPICS) + list(post.get("tags") or [])))
+    text = _without_hashtags(str(post.get("title", "")) + " " + str(post.get("body", "")))
+    # Promotional tags must not overrule a readable work's actual topic.
+    return labels(text, TOPICS) or list(dict.fromkeys(post.get("tags") or []))
+
+
+def discovery_keywords(posts: list[dict[str, Any]], limit: int = 3) -> list[str]:
+    """Bounded literal queries, with writing form for personal narratives.
+
+    Search terms are candidate recall, never proof of matching positioning.
+    Keep a broad query to avoid hiding relevant accounts without diary labels.
+    """
+    portrait = profile(posts)
+    topics = [item["label"] for item in portrait["topics"]]
+    texts = [_without_hashtags(str(p.get("title", "")) + " " + str(p.get("body", "")))
+             for p in posts]
+    terms = []
+    for topic in topics:
+        vocabulary = TOPICS.get(topic, (topic,))
+        counts = [(sum(_matches(text, term) for text in texts), term) for term in vocabulary]
+        count, term = max(counts, key=lambda item: item[0])
+        if count:
+            terms.append(term)
+    if not terms:
+        return list(dict.fromkeys(str(p["title"])[:40] for p in posts if p.get("title")))[:limit]
+    personal = sum(bool(labels(text, {"personal": STYLES["个人叙事"]})) for text in texts)
+    if personal * 2 >= len(posts):
+        form = "工作日常" if "职场与成长" in topics else "日常记录"
+        queries = [f"{term} {form}" for term in terms[:2]] + terms[:1]
+    else:
+        queries = terms
+    return list(dict.fromkeys(queries))[:limit]
 
 
 def title_tokens(title: str) -> set[str]:

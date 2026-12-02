@@ -223,8 +223,15 @@ class ResearchService:
             own and own_bodies >= min(2, len(own)) and peer_read == peer_ids
             and all(post.get("detail_read") for post in revisions)
         )
-        settings = self.settings.read()
-        key = self._fingerprint(self.pack(sample), settings)
+        settings_error = ""
+        try:
+            settings = self.settings.read()
+        except ValueError:
+            # Reading reports must survive a damaged config; generation still uses strict read().
+            key = ""
+            settings_error = "本机模型配置无法读取，请重新选择模型并保存设置"
+        else:
+            key = self._fingerprint(self.pack(sample), settings)
         row = self.db.conn.execute(
             "SELECT data_json,fingerprint FROM research_jobs WHERE owner_id=? "
             "AND (fingerprint=? OR status IN ('running','complete')) "
@@ -236,7 +243,9 @@ class ResearchService:
             old = job["report"]
             old["legacy_format"] = True
             old.setdefault("revisions", [old["latest"]] if old.get("latest") else [])
-        if not own:
+        if settings_error:
+            message = settings_error
+        elif not own:
             message = "先连接账号并浏览自己的主页，以便挑选少量代表作品。"
         elif not ready:
             message = "正文样本不足：请补读最新两篇及代表作品；每个同行至少需要一篇正文。"
@@ -246,6 +255,7 @@ class ResearchService:
             message = "已有正文可进行模型分析；未读正文和视频内容会列为证据缺口。"
         return {
             "strategy": self.strategy(), "ready": ready, "message": message,
+            "settings_error": settings_error,
             "revision_source_ids": revision_ids, "prompt_version": PROMPT_VERSION,
             "coverage": {"own_posts": len(own), "own_bodies": own_bodies,
                          "peer_posts": len(peers), "peer_bodies": peer_bodies,
@@ -300,7 +310,8 @@ class ResearchService:
                         if tasks else "没有新增任务：正文已读取、任务已排队或今日补读额度已用完。"),
         }
 
-    def start(self, *, expected_owner: str | None = None) -> dict[str, Any]:
+    def start(self, *, expected_owner: str | None = None,
+              expected_config_key: str | None = None) -> dict[str, Any]:
         with self._lock, self.db.conn:
             # Keep account selection, evidence snapshot, and job reservation atomic.
             self.db.conn.execute("BEGIN IMMEDIATE")
@@ -310,6 +321,8 @@ class ResearchService:
             if not state["ready"]:
                 raise ValueError(state["message"])
             settings = self.settings.read()
+            if expected_config_key and settings.configuration_key() != expected_config_key:
+                raise ValueError("模型配置已切换，请等待当前配置准备完成")
             if not settings.public()["configured"]:
                 raise ValueError("请先配置模型服务")
             if (state["job"] and not state["job"]["stale"]

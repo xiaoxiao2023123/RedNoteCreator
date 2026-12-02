@@ -120,3 +120,16 @@ test('pagination diagnostics expose bounded control shape without input values o
   assert.doesNotMatch(text, /private|xsec|secret|sensitive|稿件正文/);
   assert.ok(text.length <= 1400);
 });
+
+test('next-page lookup is scoped to pagination and respects disabled controls', async () => {
+  const { findNextPage } = await import('../src/performance-dom.ts');
+  const unrelated = new Node('BUTTON', '下一页');
+  const region = new Node('DIV', '1 2 下一页', 'd-pagination');
+  const next = region.append(new Node('BUTTON', '下一页', 'd-pagination-next'));
+  next.attributes['aria-label'] = '下一页';
+  const doc = pagesDoc([region]);
+  assert.equal(findNextPage(doc), next);
+  next.attributes.disabled = '';
+  assert.equal(findNextPage(doc), null);
+  assert.notEqual(findNextPage(doc), unrelated);
+});
