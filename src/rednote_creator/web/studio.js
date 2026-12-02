@@ -1,5 +1,6 @@
 import { requestJson } from "./api.js";
 import { publicXhsUrl, ownerFromForm, taskSummary, peerEmptyMessage } from "./view-model.js";
+import "./research.js";
 
 const $ = (id) => document.getElementById(id);
 let displayedOwnerId = null;
@@ -185,6 +186,7 @@ function render(data) {
   const ownerId = owner?.creator_id || "";
   const ownerChanged = displayedOwnerId !== null && displayedOwnerId !== ownerId;
   if (ownerChanged) {
+    window.dispatchEvent(new CustomEvent("rnc:owner-change"));
     $("draft-result").replaceChildren(node("p", "账号已切换。草稿仍保留，请重新分析以使用当前账号的作品与受众证据。", "empty"));
   }
   $("account-title").textContent = owner ? `${owner.display_name || "我的账号"} · 创作档案` : "连接你的小红书账号";

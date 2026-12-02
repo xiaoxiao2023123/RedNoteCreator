@@ -2,20 +2,67 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
+from rednote_creator.llm import ModelClient, ModelSettings
 from rednote_creator.models import CreatorProfile, Draft, IngestBatch  # noqa: TC001
 
 # FastAPI resolves these request annotations at runtime.
 if TYPE_CHECKING:
+    from rednote_creator.research import ResearchService
     from rednote_creator.service import CreatorService
 
 
-def create_router(service: CreatorService) -> APIRouter:
+class SampleSelection(BaseModel):
+    strategy: Literal["representative", "recent"]
+
+
+def create_router(service: CreatorService, research: ResearchService) -> APIRouter:
     """Register creator endpoints behind Host, Origin and write-header validation."""
     router = APIRouter(prefix="/api/creator", tags=["creator"])
+
+    @router.get("/model-settings")
+    def model_settings() -> dict[str, Any]:
+        return research.settings.read().public()
+
+    @router.post("/model-settings")
+    def save_model(payload: ModelSettings) -> dict[str, Any]:
+        return research.settings.save(payload)
+
+    @router.post("/model-test")
+    def model_test() -> dict[str, Any]:
+        try:
+            return ModelClient(research.settings.read()).test()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @router.get("/research-state")
+    def research_state() -> dict[str, Any]:
+        return research.state()
+
+    @router.post("/research-select")
+    def select_sample(payload: SampleSelection) -> dict[str, Any]:
+        try:
+            return research.select(payload.strategy)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @router.post("/research-prepare")
+    def prepare_research() -> dict[str, Any]:
+        try:
+            return research.prepare()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @router.post("/research-run", status_code=202)
+    def run_research() -> dict[str, Any]:
+        try:
+            return research.start()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @router.get("/state")
     def state() -> dict[str, Any]:

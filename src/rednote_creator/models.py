@@ -45,6 +45,7 @@ class CreatorPost(PublicModel):
     creator_name: str = Field(default="", max_length=200)
     title: str = Field(default="", max_length=1000)
     body: str = Field(default="", max_length=30000)
+    detail_read: bool = False
     url: str = Field(default="", max_length=2048)
     published_at: datetime | None = None
     content_type: Literal["video", "image", "text", "unknown"] = "unknown"

@@ -215,3 +215,161 @@ def test_next_task_idle_polling_and_exact_wait_boundaries(
     response = client.get("/api/tasks/next", headers=HEADERS)
     assert response.status_code == 204
     assert response.headers["retry-after"] == expected
+
+
+def enqueue_detail(client: TestClient) -> str:
+    """Leave one synthetic detail job after completing the normal setup job."""
+    assert client.post(
+        "/api/creator/setup", json={"creator_id": "owner"}, headers=HEADERS,
+    ).status_code == 200
+    setup_task = client.get("/api/tasks/next", headers=HEADERS).json()
+    assert client.post(
+        "/api/tasks/result", headers=HEADERS,
+        json={"task_id": setup_task["id"], "status": "empty"},
+    ).status_code == 200
+    task_id = client.app.state.creator_service.queue.enqueue_with_id("detail", {
+        "note_id": "a" * 24, "creator_id": "owner", "creator_owner_id": "owner",
+        "note_url": "https://www.xiaohongshu.com/explore/" + "a" * 24
+                    + "?xsec_token=synthetic-token",
+    })
+    assert isinstance(task_id, str)
+    return task_id
+
+
+def test_legacy_extension_skips_details_and_can_still_claim_search(client: TestClient) -> None:
+    detail_id = enqueue_detail(client)
+    service = client.app.state.creator_service
+    search_id = service.queue.enqueue_with_id(
+        "search", {"creator_owner_id": "owner", "keyword": "合成内容"},
+    )
+    legacy_task = client.get("/api/tasks/next", headers=HEADERS)
+    assert legacy_task.status_code == 200
+    assert legacy_task.json()["id"] == search_id
+    assert client.get("/api/tasks/next", headers=HEADERS).status_code == 204
+    assert service.db.conn.execute(
+        "SELECT status FROM xhs_tasks WHERE id=?", (detail_id,),
+    ).fetchone()[0] == "pending"
+
+    upgraded_task = client.get("/api/tasks/next?capabilities=detail", headers=HEADERS)
+    assert upgraded_task.status_code == 200
+    assert upgraded_task.json()["id"] == detail_id
+    assert upgraded_task.json()["note_url"].endswith("?xsec_token=synthetic-token")
+
+
+@pytest.mark.parametrize("override", [
+    {"creator_id": "other-author"}, {"note_id": "b" * 24}, {"detail_read": False},
+])
+def test_detail_receipt_rejects_wrong_identity_and_card_evidence(
+    client: TestClient, override: dict[str, object],
+) -> None:
+    task_id = enqueue_detail(client)
+    assert client.get(
+        "/api/tasks/next?capabilities=detail", headers=HEADERS,
+    ).json()["id"] == task_id
+    receipt = {"task_id": task_id, "status": "ok", "notes": [{
+        "note_id": "a" * 24, "creator_id": "owner", "title": "合成内容",
+        "body": "待校验正文", "detail_read": True, **override,
+    }]}
+    response = client.post("/api/tasks/result", json=receipt, headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    service = client.app.state.creator_service
+    row = service.db.conn.execute(
+        "SELECT status,result_json FROM xhs_tasks WHERE id=?", (task_id,),
+    ).fetchone()
+    assert row["status"] == "failed"
+    assert json.loads(row["result_json"])["error"] == "detail_identity_or_evidence_mismatch"
+    assert service._rows("creator_posts") == []
+    assert client.post(
+        "/api/tasks/result", json=receipt, headers=HEADERS,
+    ).json()["ignored"] is True
+
+
+@pytest.mark.parametrize("body", ["真正的详情正文", ""])
+def test_matching_detail_receipt_accepts_read_evidence_even_without_caption(
+    client: TestClient, body: str,
+) -> None:
+    task_id = enqueue_detail(client)
+    assert client.get(
+        "/api/tasks/next?capabilities=detail", headers=HEADERS,
+    ).json()["id"] == task_id
+    result = client.post("/api/tasks/result", headers=HEADERS, json={
+        "task_id": task_id, "status": "ok", "notes": [{
+            "note_id": "a" * 24, "creator_id": "owner", "title": "合成内容",
+            "body": body, "detail_read": True,
+        }],
+    })
+    assert result.status_code == 200
+    assert result.json()["ok"] is True
+    service = client.app.state.creator_service
+    assert service._rows("creator_posts")[0]["body"] == body
+    assert service._rows("creator_posts")[0]["detail_read"] is True
+    assert service.db.conn.execute(
+        "SELECT status FROM xhs_tasks WHERE id=?", (task_id,),
+    ).fetchone()[0] == "completed"
+
+
+def test_permanent_author_conflict_closes_receipt_without_blocking_next_task(
+    client: TestClient,
+) -> None:
+    client.post("/api/creator/setup", json={"creator_id": "owner"}, headers=HEADERS)
+    service = client.app.state.creator_service
+    service.ingest({"posts": [{
+        "note_id": "a" * 24, "creator_id": "owner", "title": "AI 工具入门",
+        "body": "已经确认的正文", "detail_read": True,
+    }]})
+    task_id = client.get("/api/tasks/next", headers=HEADERS).json()["id"]
+    receipt = {"task_id": task_id, "status": "ok", "notes": [
+        {"note_id": "b" * 24, "creator_id": "owner", "title": "应随冲突批次回滚"},
+        {"note_id": "a" * 24, "creator_id": "other-author", "title": "冲突作者"},
+    ]}
+    response = client.post("/api/tasks/result", json=receipt, headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["evidence_rejected"] is True
+    row = service.db.conn.execute(
+        "SELECT status,completed_at,result_json FROM xhs_tasks WHERE id=?", (task_id,),
+    ).fetchone()
+    assert row["status"] == "failed"
+    assert row["completed_at"] is not None
+    assert "作者冲突" in json.loads(row["result_json"])["error"]
+    stored = service._rows("creator_posts")
+    assert len(stored) == 1
+    assert stored[0]["creator_id"] == "owner"
+    assert stored[0]["body"] == "已经确认的正文"
+    assert client.post(
+        "/api/tasks/result", json=receipt, headers=HEADERS,
+    ).json()["ignored"] is True
+    following = client.get("/api/tasks/next", headers=HEADERS)
+    assert following.status_code == 200
+    assert following.json()["type"] == "search"
+    assert following.json()["id"] != task_id
+
+
+def test_transient_ingest_failure_keeps_first_receipt_retryable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task_id = enqueue_detail(client)
+    client.get("/api/tasks/next?capabilities=detail", headers=HEADERS)
+    receipt = {"task_id": task_id, "status": "ok", "notes": [{
+        "note_id": "a" * 24, "creator_id": "owner", "title": "合成内容",
+        "body": "真正的详情正文", "detail_read": True,
+    }]}
+    service = client.app.state.creator_service
+
+    def disk_unavailable(*args: object, **kwargs: object) -> None:
+        raise OSError("synthetic temporary disk failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "ingest_discovered_notes", disk_unavailable)
+        with pytest.raises(OSError, match="synthetic temporary disk failure"):
+            client.post("/api/tasks/result", json=receipt, headers=HEADERS)
+    row = service.db.conn.execute(
+        "SELECT status,result_json FROM xhs_tasks WHERE id=?", (task_id,),
+    ).fetchone()
+    assert row["status"] == "in_progress"
+    assert json.loads(row["result_json"])["notes"][0]["body"] == "真正的详情正文"
+    assert service._rows("creator_posts") == []
+    retry = client.post("/api/tasks/result", json=receipt, headers=HEADERS)
+    assert retry.status_code == 200
+    assert retry.json()["ok"] is True
+    assert service._rows("creator_posts")[0]["body"] == "真正的详情正文"

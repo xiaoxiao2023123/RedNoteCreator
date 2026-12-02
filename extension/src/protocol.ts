@@ -2,7 +2,8 @@
 import type { CreatorPost } from './creator.ts';
 export const DEFAULT_BACKEND = 'http://127.0.0.1:18421';
 export interface CollectionTask {
-  id: string; type: 'search' | 'creator'; creator_url?: string; keyword?: string;
+  id: string; type: 'search' | 'creator' | 'detail'; creator_url?: string; keyword?: string;
+  note_id?: string; creator_id?: string; note_url?: string;
   creator_owner_id?: string;
 }
 export interface TaskResult {
@@ -27,6 +28,16 @@ export function taskUrl(task: CollectionTask): string {
     const url = new URL(task.creator_url || '');
     if (url.protocol !== 'https:' || url.hostname !== 'www.xiaohongshu.com' || url.username
       || url.password || url.port || !/^\/user\/profile\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname)) throw new Error('invalid_creator_url');
+    return url.href;
+  }
+  if (task.type === 'detail') {
+    const url = new URL(task.note_url || '');
+    const id = url.pathname.match(/^\/(?:explore|discovery\/item|search_result)\/([a-f\d]{24})\/?$/i)?.[1];
+    if (url.protocol !== 'https:' || url.hostname !== 'www.xiaohongshu.com' || url.username
+      || url.password || url.port || !id || id !== task.note_id
+      || !task.creator_id || !/^[a-zA-Z0-9_-]{1,100}$/.test(task.creator_id)) {
+      throw new Error('invalid_detail_identity_or_url');
+    }
     return url.href;
   }
   throw new Error('unsupported_task_type');

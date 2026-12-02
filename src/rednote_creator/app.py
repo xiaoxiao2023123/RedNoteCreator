@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -17,7 +19,9 @@ from pydantic import BaseModel, Field
 from rednote_creator.api import create_router
 from rednote_creator.cli import default_data_dir
 from rednote_creator.database import Database
+from rednote_creator.llm import SettingsStore
 from rednote_creator.models import CreatorPost
+from rednote_creator.research import ResearchService
 from rednote_creator.service import CreatorService
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -57,15 +61,27 @@ def create_app(data_dir: str | Path | None = None, *, task_interval_seconds: int
     database.initialize()
     service = CreatorService(database)
     service.queue.interval_seconds = max(0, task_interval_seconds)
+    research = ResearchService(service, SettingsStore(directory / "model.json"))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
+        research.close()
         database.close()
 
-    app = FastAPI(title="RedNoteCreator", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="RedNoteCreator", version="0.2.0", lifespan=lifespan)
     app.state.database = database
     app.state.creator_service = service
+    app.state.research_service = research
+    collector_status: dict[str, Any] = {"last_seen_at": None, "supports_detail": False}
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # Pydantic's default response can echo a submitted API key on validation errors.
+        return JSONResponse(status_code=422, content={"detail": [
+            {"loc": error["loc"], "msg": error["msg"], "type": error["type"]}
+            for error in exc.errors()
+        ]})
 
     @app.middleware("http")
     async def browser_guard(request: Request, call_next: Any) -> Response:
@@ -113,15 +129,18 @@ def create_app(data_dir: str | Path | None = None, *, task_interval_seconds: int
         return response
 
     @app.get("/api/health")
-    def health() -> dict[str, str]:
-        return {"name": "RedNoteCreator", "version": "0.1.0", "status": "ok"}
+    def health() -> dict[str, Any]:
+        return {"name": "RedNoteCreator", "version": "0.2.0", "status": "ok",
+                "collector": dict(collector_status)}
 
-    app.include_router(create_router(service))
+    app.include_router(create_router(service, research))
 
     @app.get("/api/tasks/next")
-    def next_task() -> Response:
+    def next_task(capabilities: str = "") -> Response:
+        collector_status.update(last_seen_at=datetime.now(UTC).isoformat(),
+                                supports_detail=capabilities == "detail")
         owner_id = (service.owner() or {}).get("creator_id", "")
-        task = service.queue.next_pending(owner_id)
+        task = service.queue.next_pending(owner_id, allow_detail=capabilities == "detail")
         if task is None:
             # Precise pacing delays should not be rounded up, but an idle queue
             # must not tell the extension to poll every second indefinitely.
@@ -142,7 +161,11 @@ def create_app(data_dir: str | Path | None = None, *, task_interval_seconds: int
         if ignored:
             return {"ok": True, "ignored": True}
         if canonical["status"] == "ok":
-            service.ingest_discovered_notes(canonical.get("notes", []))
+            try:
+                service.ingest_discovered_notes(canonical.get("notes", []))
+            except ValueError:
+                service.queue.reject_evidence(payload.task_id)
+                return {"ok": True, "ignored": False, "evidence_rejected": True}
         service.queue.complete(payload.task_id, canonical["status"])
         return {"ok": True, "ignored": False}
 

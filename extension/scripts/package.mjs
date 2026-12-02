@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, rm, access } from 'node:fs/promises';
+import { mkdir, rm, access, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 await access(resolve(root, 'popup/popup.html'));
 await mkdir(resolve(root, '../artifacts'), { recursive: true });
-const archive = resolve(root, '../artifacts/rednote-creator-extension-0.1.0.zip');
+const { version } = JSON.parse(await readFile(resolve(root, 'manifest.json'), 'utf8'));
+const archive = resolve(root, `../artifacts/rednote-creator-extension-${version}.zip`);
 await rm(archive, { force: true });
 execFileSync('zip', ['-q', '-r', archive, 'manifest.json', 'dist', 'popup'], { cwd: root });
 console.log(archive);

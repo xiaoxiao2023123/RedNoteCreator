@@ -1,5 +1,6 @@
 import { collectCreatorObservation, installCreatorCollector, noteId, absoluteTime, type CreatorPost } from './creator.ts';
 import { readSearchNotes } from './page-state.ts';
+import { executeDetailTask } from './detail-task.ts';
 import { classifyPageFailure, type CollectionTask, type TaskResult } from './protocol.ts';
 
 installCreatorCollector(window, document);
@@ -20,7 +21,7 @@ function readPosts(): CreatorPost[] {
     if (!id || !note.creator_id || !note.title || merged.has(id)) continue;
     merged.set(id, {
       note_id: id, creator_id: String(note.creator_id), creator_name: String(note.creator_name || note.author || ''),
-      title: String(note.title), body: '', url: String(note.url), published_at: absoluteTime(note.published_at),
+      title: String(note.title), body: '', url: String(note.url), detail_read: false, published_at: absoluteTime(note.published_at),
       like_count: typeof note.like_count === 'number' ? note.like_count : undefined,
       comment_count: typeof note.comment_count === 'number' ? note.comment_count : undefined,
       collect_count: typeof note.collect_count === 'number' ? note.collect_count : undefined,
@@ -29,6 +30,11 @@ function readPosts(): CreatorPost[] {
   return [...merged.values()].slice(0, 100);
 }
 export async function executeTask(task: CollectionTask): Promise<TaskResult> {
+  if (task.type === 'detail') {
+    return executeDetailTask(task, {
+      read: readPosts, currentUrl: () => location.href, failure: pageFailure, wait: delay,
+    });
+  }
   const notes = new Map<string, CreatorPost>();
   // Initial render wait is bounded; task timeout in background bounds the entire tab.
   for (let attempt = 0; attempt < 12; attempt++) {

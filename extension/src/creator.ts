@@ -9,7 +9,7 @@ export interface CreatorProfile {
 export interface CreatorPost {
   note_id: string; creator_id: string; creator_name: string; title: string; body: string; url: string;
   published_at?: string; content_type?: string; like_count?: number; comment_count?: number;
-  collect_count?: number; tags?: string[];
+  collect_count?: number; tags?: string[]; detail_read: boolean;
 }
 export interface CreatorInteraction {
   event_id: string; note_id: string; actor_id: string; kind: 'comment' | 'like' | 'favorite'; text: string;
@@ -84,7 +84,7 @@ export function parsePost(value: unknown): CreatorPost | null {
   const token = str(wrapper.xsecToken, wrapper.xsec_token, card.xsecToken, card.xsec_token);
   return {
     note_id: id, creator_id: creatorId, creator_name: str(user.nickname, user.nickName, user.nick_name),
-    title: title.slice(0, 500), body: body.slice(0, 20000),
+    title: title.slice(0, 500), body: body.slice(0, 20000), detail_read: false,
     url: `${ORIGIN}/explore/${id}${token ? `?xsec_token=${encodeURIComponent(token)}` : ''}`,
     published_at: absoluteTime(card.time || card.publishTime || card.publish_time || card.createTime),
     content_type: card.type === 'video' ? 'video' : card.type === 'normal' ? 'image' : undefined,
@@ -94,6 +94,54 @@ export function parsePost(value: unknown): CreatorPost | null {
     tags: list(card.tagList || card.tag_list).map(tag => str(record(tag).name)).filter(Boolean).slice(0, 30),
   };
 }
+/** A map entry is not proof of a loaded detail: require its note payload and body/video fields. */
+export function parseDetailState(detailValue: unknown, expectedId: string, url: string): CreatorPost | null {
+  const detail = record(detailValue);
+  const note = record(detail.note);
+  const declaredId = str(note.noteId, note.note_id, note.id);
+  if (!NOTE_ID.test(expectedId) || noteId(url) !== expectedId || (declaredId && declaredId !== expectedId)) return null;
+  const creatorId = userId(note.user || note.userInfo || note.user_info);
+  const hasBody = ['desc', 'description', 'body'].some(key => typeof note[key] === 'string');
+  const hasVideo = note.type === 'video' && Object.keys(record(note.video)).length > 0;
+  if (!creatorId || (!hasBody && !hasVideo)) return null;
+  const parsed = parsePost({ id: expectedId, note });
+  // Captionless videos/images still have a real detail payload. Keep text empty;
+  // detail_read means visited, never that a video was transcribed or understood.
+  return {
+    ...(parsed || {
+      note_id: expectedId, creator_id: creatorId,
+      creator_name: str(record(note.user || note.userInfo || note.user_info).nickname),
+      title: '', body: '', url,
+      content_type: note.type === 'video' ? 'video' : note.type === 'normal' ? 'image' : 'unknown',
+      published_at: absoluteTime(note.time || note.publishTime || note.publish_time || note.createTime),
+    }),
+    url, detail_read: true,
+  };
+}
+
+/** DOM fallback requires a detail container, exact note identity, author and a rendered body/video. */
+export function extractDetailDom(doc: Document, url: string): CreatorPost | null {
+  const id = noteId(url);
+  if (!id) return null;
+  const container = doc.querySelector<HTMLElement>('#noteContainer, .note-detail-container');
+  if (!container) return null;
+  const canonical = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href || '';
+  const declaredId = container.getAttribute('data-note-id') || noteId(canonical);
+  if (declaredId !== id) return null;
+  const author = container.querySelector<HTMLAnchorElement>('.author-container a[href*="/user/profile/"], .author-wrapper a[href*="/user/profile/"]');
+  const creatorId = profileId(author?.href || '');
+  const body = container.querySelector('#detail-desc, .note-content .desc');
+  const video = container.querySelector('video');
+  if (!creatorId || (!body && !video)) return null;
+  return {
+    note_id: id, creator_id: creatorId, creator_name: author?.textContent?.trim().slice(0, 200) || '',
+    title: container.querySelector('#detail-title')?.textContent?.trim().slice(0, 1000) || '',
+    body: body?.textContent?.trim().slice(0, 20000) || '', url, detail_read: true,
+    content_type: video ? 'video' : 'unknown',
+    published_at: absoluteTime(container.querySelector('time[datetime]')?.getAttribute('datetime')),
+  };
+}
+
 /** Only published profile notes and the current note detail, never saved/liked collections. */
 export function extractCreatorState(state: unknown, url: string, ownProfileUrl = '', now = new Date().toISOString()): CreatorObservation {
   const out: CreatorObservation = { posts: [], interactions: [], source_url: url };
@@ -116,7 +164,7 @@ export function extractCreatorState(state: unknown, url: string, ownProfileUrl =
   const currentNoteId = noteId(url);
   const detailMap = record(record(root.note).noteDetailMap);
   const detail = record(detailMap[currentNoteId]);
-  const post = parsePost({ ...detail, id: currentNoteId });
+  const post = parseDetailState(detail, currentNoteId, url);
   if (currentNoteId && post) {
     post.url = url; out.posts.push(post);
     for (const item of list(detail.comments).slice(0, MAX_COMMENTS)) {
@@ -180,6 +228,8 @@ export function collectCreatorObservation(doc: Document, url: string): CreatorOb
   const ownUrl = extractOwnProfileUrlFromDocument(doc, url);
   const out = extractCreatorState(state, url, ownUrl);
   const posts = new Map(out.posts.map(post => [post.note_id, post]));
+  const detailDom = extractDetailDom(doc, url);
+  if (detailDom && !posts.get(detailDom.note_id)?.detail_read) posts.set(detailDom.note_id, detailDom);
   const currentProfileId = profileId(url);
   if (out.profile) {
     out.profile.display_name ||= doc.querySelector('.user-name, .user-nickname')?.textContent?.trim() || '';
@@ -193,7 +243,7 @@ export function collectCreatorObservation(doc: Document, url: string): CreatorOb
     // Current profile URL alone cannot prove authorship: a saved/liked tab may be active.
     if (!creatorId || (currentProfileId && creatorId !== currentProfileId)) continue;
     posts.set(id, {
-      note_id: id, creator_id: creatorId, creator_name: meta.author, title: meta.title, body: '', url: meta.url,
+      note_id: id, creator_id: creatorId, creator_name: meta.author, title: meta.title, body: '', url: meta.url, detail_read: false,
       published_at: absoluteTime(meta.published_at), like_count: meta.like_count,
       collect_count: meta.collect_count, comment_count: meta.comment_count,
     });

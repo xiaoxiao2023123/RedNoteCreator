@@ -42,6 +42,7 @@ test('failed task receipts survive and are retried before claiming another task'
   let resultAttempts = 0; let claims = 0;
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input)); paths.push(url.pathname);
+    if (url.pathname === '/api/tasks/next') assert.equal(url.searchParams.get('capabilities'), 'detail');
     assert.equal((init?.headers as Record<string, string>)['X-RedNoteCreator'], '1');
     if (url.pathname === '/api/tasks/result') {
       resultAttempts++;
@@ -92,7 +93,7 @@ test('task completion schedules the exact server wait and exposes it to the popu
   globalThis.chrome = stub.chrome as unknown as typeof chrome;
   let claims = 0;
   globalThis.fetch = async input => {
-    if (String(input).endsWith('/api/tasks/next')) {
+    if (new URL(String(input)).pathname === '/api/tasks/next') {
       if (claims++ === 0) return Response.json({ id: 'scheduled', type: 'search', keyword: 'public topic' });
       return new Response(null, { status: 204, headers: { 'Retry-After': '17' } });
     }
@@ -115,5 +116,39 @@ test('task completion schedules the exact server wait and exposes it to the popu
     stub.listeners.alarm!({ name: 'rednote-creator-poll' });
     await until(() => stub.alarms.length === 2);
     assert.equal(claims, 2, 'an early alarm does not bypass the server wait');
+  } finally { globalThis.chrome = oldChrome; globalThis.fetch = oldFetch; }
+});
+
+test('background dispatches detail jobs with their token and durably returns detail evidence', async () => {
+  const data: Record<string, any> = {};
+  const stub = chromeStub(data); const oldChrome = globalThis.chrome; const oldFetch = globalThis.fetch;
+  globalThis.chrome = stub.chrome as unknown as typeof chrome;
+  const noteId = '1111111111111111aaaaaaaa';
+  const target = { id: 'detail-receipt', type: 'detail', note_id: noteId, creator_id: 'author', note_url: `https://www.xiaohongshu.com/explore/${noteId}?xsec_token=public-token`, creator_owner_id: 'owner' };
+  let claims = 0; let receipt: any;
+  stub.chrome.tabs.sendMessage = async (_id, message) => {
+    assert.deepEqual(message.task, target);
+    return { task_id: target.id, status: 'ok', notes: [{ note_id: noteId, creator_id: 'author', creator_name: '作者', title: '公开详情', body: '', url: target.note_url, detail_read: true }] };
+  };
+  globalThis.fetch = async (input, init) => {
+    assert.equal((init?.headers as Record<string, string>)['X-RedNoteCreator'], '1');
+    if (String(input).endsWith('/api/tasks/result')) { receipt = JSON.parse(String(init?.body)); return Response.json({ ok: true }); }
+    const claimUrl = new URL(String(input));
+    assert.equal(claimUrl.pathname, '/api/tasks/next');
+    assert.equal(claimUrl.searchParams.get('capabilities'), 'detail', 'detail jobs require an explicit client capability');
+    if (claims++ === 0) return Response.json(target);
+    return new Response(null, { status: 204, headers: { 'Retry-After': '60' } });
+  };
+  try {
+    await import('../src/background.ts?detail');
+    await until(() => !!receipt && stub.alarms.length === 1);
+    const opened = stub.created[0] as { url: string };
+    const url = new URL(opened.url);
+    assert.equal(url.searchParams.get('xsec_token'), 'public-token');
+    assert.equal(url.pathname, `/explore/${noteId}`);
+    assert.equal(receipt.notes[0].detail_read, true);
+    assert.equal(receipt.notes[0].body, '');
+    assert.deepEqual(stub.removed, [8]);
+    assert.deepEqual(data.pending_results, []);
   } finally { globalThis.chrome = oldChrome; globalThis.fetch = oldFetch; }
 });

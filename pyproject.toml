@@ -4,12 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rednote-creator"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local-first Xiaohongshu creator research, writing guidance and audience evidence"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.32,<1", "pydantic>=2,<3"]
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.32,<1", "pydantic>=2,<3", "httpx>=0.27,<1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "httpx>=0.27,<1", "ruff>=0.8", "mypy>=1.13", "build>=1", "hatchling>=1.25"]

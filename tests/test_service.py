@@ -13,6 +13,8 @@ from pydantic import ValidationError
 
 from rednote_creator.api import create_router
 from rednote_creator.database import Database
+from rednote_creator.llm import SettingsStore
+from rednote_creator.research import ResearchService
 from rednote_creator.service import CreatorService
 
 if TYPE_CHECKING:
@@ -194,9 +196,10 @@ def test_style_affects_relevance_and_learning_evidence_is_exact(service: Creator
     assert any(ref["note_id"] == "different" for ref in other["evidence"])
 
 
-def test_api_validation_and_database_restart(service: CreatorService) -> None:
+def test_api_validation_and_database_restart(service: CreatorService, tmp_path: Path) -> None:
     app = FastAPI()
-    app.include_router(create_router(service))
+    research = ResearchService(service, SettingsStore(tmp_path / "model.json"))
+    app.include_router(create_router(service, research))
     client = TestClient(app)
     assert client.post("/api/creator/setup", json={"creator_id": "owner"}).status_code == 200
     assert client.post("/api/creator/ingest", json={"posts": [post("n1")]}).status_code == 200
@@ -214,6 +217,7 @@ def test_api_validation_and_database_restart(service: CreatorService) -> None:
     )
     assert CreatorService(service.db).report()["profile"]["post_count"] == 1
     assert client.get("/api/creator/report").json()["profile"]["topics"]
+    research.close()
 
 
 def test_later_public_actor_profile_enriches_observation_without_demographic_inference(
@@ -374,3 +378,37 @@ def test_learning_guidance_prefers_topic_evidence_over_weak_title_overlap(
     assert report["peers"][0]["creator_id"] == "topic"
     assert learning["evidence"][0]["note_id"] == "topic-note"
     assert service.draft("AI清单评测", "实测结果")["peer_references"][0]["creator_id"] == "topic"
+
+
+@pytest.mark.parametrize("previous_detail_read", [False, True])
+@pytest.mark.parametrize("detail_body", ["", "短正文"])
+def test_real_detail_replaces_previous_text_even_when_shorter_or_empty(
+    service: CreatorService, previous_detail_read: bool, detail_body: str,
+) -> None:
+    setup(service)
+    service.ingest({"posts": [post(
+        "one", body="先前较长的卡片摘要或已经过时的正文内容",
+        detail_read=previous_detail_read,
+    )]})
+    service.ingest({"posts": [post("one", body=detail_body, detail_read=True)]})
+
+    stored = service.state()["posts"][0]
+    assert stored["detail_read"] is True
+    assert stored["body"] == detail_body
+
+
+@pytest.mark.parametrize("detail_body", ["", "真正的详情正文"])
+def test_feed_card_cannot_replace_or_fill_a_confirmed_detail_body(
+    service: CreatorService, detail_body: str,
+) -> None:
+    setup(service)
+    service.ingest({"posts": [post("one", body=detail_body, detail_read=True)]})
+    service.ingest({"posts": [post(
+        "one", body="列表里显示的另一段更长摘要，不应冒充已经读到的正文",
+        detail_read=False, like_count=9,
+    )]})
+
+    stored = service.state()["posts"][0]
+    assert stored["detail_read"] is True
+    assert stored["body"] == detail_body
+    assert stored["like_count"] == 9

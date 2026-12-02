@@ -131,7 +131,8 @@ async function poll(): Promise<void> {
     // Ask once more after finishing a task to learn the server's remaining
     // cooldown immediately. Bound the loop even if a test server has no pacing.
     for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await request(base, '/api/tasks/next');
+      // Opt in to new task kinds so older installed extensions never claim them.
+      const response = await request(base, '/api/tasks/next?capabilities=detail');
       if (response.status === 204) {
         const value = Number(response.headers.get('Retry-After') || 60);
         const seconds = Number.isFinite(value) ? Math.max(1, value) : 60;

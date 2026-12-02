@@ -40,7 +40,7 @@ class TaskQueue:
     def enqueue_with_id(
         self, task_type: str, payload: dict[str, Any], *, daily_budget: int = 20
     ) -> str | None:
-        if task_type not in {"search", "creator"}:
+        if task_type not in {"search", "creator", "detail"}:
             raise ValueError("Unsupported task type")
         participating = self.db.conn.in_transaction
         today = datetime.now(UTC).date().isoformat()
@@ -63,7 +63,7 @@ class TaskQueue:
         deadline = max(float(row["next_claim_at"]), float(row["cooldown_until"]))
         return max(0, math.ceil(deadline - time.time()))
 
-    def next_pending(self, owner_id: str) -> dict[str, Any] | None:
+    def next_pending(self, owner_id: str, *, allow_detail: bool = True) -> dict[str, Any] | None:
         if not owner_id:
             return None
         now = time.time()
@@ -85,8 +85,9 @@ class TaskQueue:
             row = self.db.conn.execute(
                 "SELECT * FROM xhs_tasks WHERE status='pending' "
                 "AND json_extract(payload_json,'$.creator_owner_id')=? "
+                "AND (? OR type!='detail') "
                 "ORDER BY created_at,rowid LIMIT 1",
-                (owner_id,),
+                (owner_id, allow_detail),
             ).fetchone()
             if row is None:
                 return None
@@ -124,11 +125,34 @@ class TaskQueue:
                 raise ValueError("Task must be claimed before returning a result")
             if row["result_json"]:
                 return json.loads(row["result_json"]), False
+            if row["type"] == "detail" and payload["status"] == "ok":
+                task = json.loads(row["payload_json"])
+                notes = payload.get("notes", [])
+                if len(notes) != 1 or any(
+                    note.get("note_id") != task.get("note_id")
+                    or note.get("creator_id") != task.get("creator_id")
+                    or not note.get("detail_read")
+                    for note in notes
+                ):
+                    payload = {
+                        "task_id": task_id, "status": "failed",
+                        "error": "detail_identity_or_evidence_mismatch", "notes": [],
+                    }
             self.db.conn.execute(
                 "UPDATE xhs_tasks SET result_json=? WHERE id=?",
                 (json.dumps(payload, ensure_ascii=False, sort_keys=True), task_id),
             )
             return payload, False
+
+    def reject_evidence(self, task_id: str) -> None:
+        """A permanent identity conflict must not poison the browser's outbox."""
+        with self.db.conn:
+            self.db.conn.execute(
+                "UPDATE xhs_tasks SET status='failed',completed_at=?,result_json=? "
+                "WHERE id=? AND status='in_progress'",
+                (time.time(), json.dumps({"status": "failed", "notes": [],
+                 "error": "采集结果的作品作者冲突，已停止该任务"}), task_id),
+            )
 
     def complete(self, task_id: str, result_status: str) -> None:
         status = "completed" if result_status in {"ok", "empty"} else "failed"

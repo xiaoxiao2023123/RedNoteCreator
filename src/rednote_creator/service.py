@@ -125,7 +125,14 @@ class CreatorService:
                 if old and old["creator_id"] != post.creator_id:
                     raise ValueError("同一作品的作者 ID 不可变更")
                 previous = json.loads(old["data_json"]) if old else {}
-                if len(record["body"]) < len(previous.get("body", "")):
+                if record.get("detail_read"):
+                    # Text and its provenance must travel together. A real empty
+                    # caption also replaces an older feed-card summary.
+                    previous["body"] = record["body"]
+                    previous["detail_read"] = True
+                elif previous.get("detail_read"):
+                    record["body"] = previous.get("body", "")
+                elif len(record["body"]) < len(previous.get("body", "")):
                     record["body"] = previous["body"]
                 # Sparse feed cards must not erase detail-page text or known time.
                 previous.update(
@@ -134,6 +141,7 @@ class CreatorService:
                         for key, value in record.items()
                         if value not in (None, "", [])
                         and not (key == "content_type" and value == "unknown")
+                        and not (key == "detail_read" and not value)
                     }
                 )
                 for key, value in record.items():
@@ -436,6 +444,8 @@ class CreatorService:
             "JOIN xhs_tasks t ON t.id=c.task_id WHERE c.queued_at>=?",
             (today,),
         ).fetchall():
+            if row["type"] == "detail":
+                continue
             existing = json.loads(row["payload_json"])
             if retry_failed and row["status"] == "failed":
                 continue

@@ -1,0 +1,313 @@
+"""Representative reading, bounded browser jobs, and explicit cached model runs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from rednote_creator.llm import ModelClient, ModelError, ModelSettings, SettingsStore
+from rednote_creator.research_schema import (
+    SYSTEM_PROMPT,
+    ResearchReport,
+    latest_source_id,
+    validate_report,
+)
+from rednote_creator.sampling import sample_posts
+from rednote_creator.service import CreatorService
+
+PROMPT_VERSION = "2"
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _has_body(post: dict[str, Any]) -> bool:
+    return bool(post.get("detail_read") and post.get("body"))
+
+
+class ResearchService:
+    def __init__(self, creator: CreatorService, settings: SettingsStore) -> None:
+        self.creator = creator
+        self.db = creator.db
+        self.settings = settings
+        self._lock = threading.RLock()
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="research")
+        self.db.conn.executescript("""
+            CREATE TABLE IF NOT EXISTS research_selection (
+                owner_id TEXT PRIMARY KEY, strategy TEXT NOT NULL, note_ids_json TEXT);
+            CREATE TABLE IF NOT EXISTS research_jobs (
+                id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+                status TEXT NOT NULL, data_json TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS research_owner ON research_jobs(owner_id, fingerprint);
+        """)
+        columns = {row[1] for row in self.db.conn.execute("PRAGMA table_info(research_selection)")}
+        if "note_ids_json" not in columns:
+            self.db.conn.execute("ALTER TABLE research_selection ADD COLUMN note_ids_json TEXT")
+        # A process restart never silently resends a billable request.
+        self.db.conn.execute(
+            "UPDATE research_jobs SET status='failed',data_json=json_set("
+            "data_json,'$.status','failed','$.error',?) WHERE status='running'",
+            ("服务已重启，未自动重试模型请求；请手动重新生成",),
+        )
+        self.db.conn.commit()
+
+    def close(self) -> None:
+        self._executor.shutdown(wait=True)
+
+    def strategy(self) -> str:
+        owner = self.creator.owner() or {}
+        row = self.db.conn.execute(
+            "SELECT strategy FROM research_selection WHERE owner_id=?",
+            (owner.get("creator_id", ""),),
+        ).fetchone()
+        return str(row[0]) if row else "representative"
+
+    def select(self, strategy: Literal["representative", "recent"]) -> dict[str, Any]:
+        owner = self.creator.owner()
+        if not owner:
+            raise ValueError("请先连接自己的账号")
+        with self.db.conn:
+            self.db.conn.execute(
+                "INSERT OR REPLACE INTO research_selection(owner_id,strategy) VALUES(?,?)",
+                (owner["creator_id"], strategy),
+            )
+            self._freeze(self.sample(), strategy)
+        return self.state()
+
+    def sample(self) -> list[dict[str, Any]]:
+        owner, own, peers, _ = self.creator._data()
+        profiles = {p["creator_id"]: p for p in self.creator._rows("creator_profiles")}
+        row = self.db.conn.execute(
+            "SELECT note_ids_json FROM research_selection WHERE owner_id=?",
+            ((owner or {}).get("creator_id", ""),),
+        ).fetchone()
+        if row and row[0]:
+            indexed = {post["note_id"]: post for post in own + [
+                post for items in peers.values() for post in items
+            ]}
+            selected: list[dict[str, Any]] = []
+            for note_id in json.loads(row[0]):
+                if note_id not in indexed:
+                    continue
+                post = indexed[note_id]
+                selected.append({
+                    **post, "source_id": f"S{len(selected) + 1}",
+                    "role": "own" if post["creator_id"] == (owner or {}).get("creator_id")
+                    else "peer",
+                    "creator_name": post.get("creator_name") or profiles.get(
+                        post["creator_id"], {}
+                    ).get("display_name", post["creator_id"]),
+                })
+            return selected
+        return sample_posts(owner, own, peers, profiles, self.strategy())
+
+    def _freeze(self, sample: list[dict[str, Any]], strategy: str) -> None:
+        if not sample:
+            return
+        owner = self.creator.owner() or {}
+        self.db.conn.execute(
+            "INSERT OR REPLACE INTO research_selection VALUES(?,?,?)",
+            (owner["creator_id"], strategy, _json([post["note_id"] for post in sample])),
+        )
+
+    def pack(self, sample: list[dict[str, Any]]) -> dict[str, Any]:
+        owner = self.creator.owner() or {}
+        return {
+            "goal": str(owner.get("goal", ""))[:2000],
+            "strategy": self.strategy(), "prompt_version": PROMPT_VERSION,
+            "latest_source_id": latest_source_id(sample),
+            "scope": "只分析抽样标题/正文；没有图片、视频、点赞者或曝光数据",
+            "posts": [{
+                "source_id": post["source_id"], "role": post["role"],
+                "creator_id": post["creator_id"], "creator_name": post["creator_name"],
+                "title": post.get("title", "")[:1000],
+                "body": post.get("body", "")[:5000] if _has_body(post) else "",
+                "body_truncated": _has_body(post) and len(post.get("body", "")) > 5000,
+                "content_type": post.get("content_type", "unknown"),
+                "published_at": post.get("published_at"),
+                "detail_read": bool(post.get("detail_read")),
+                "tags": post.get("tags", [])[:15],
+            } for post in sample],
+            "output_schema": ResearchReport.model_json_schema(),
+        }
+
+    def _fingerprint(self, pack: dict[str, Any], settings: ModelSettings) -> str:
+        identity = {"pack": pack, "model": settings.model, "provider": settings.provider,
+                    "base_url": settings.base_url}
+        return hashlib.sha256(_json(identity).encode()).hexdigest()
+
+    def state(self) -> dict[str, Any]:
+        sample = self.sample()
+        owner = self.creator.owner() or {}
+        own = [post for post in sample if post["role"] == "own"]
+        peers = [post for post in sample if post["role"] == "peer"]
+        own_bodies = sum(_has_body(post) for post in own)
+        peer_bodies = sum(_has_body(post) for post in peers)
+        peer_ids = {post["creator_id"] for post in peers}
+        peer_read = {post["creator_id"] for post in peers if _has_body(post)}
+        latest_id = latest_source_id(own)
+        latest = next((post for post in own if post["source_id"] == latest_id), {})
+        ready = bool(
+            own and peer_ids and own_bodies >= min(2, len(own)) and peer_read == peer_ids
+            and latest.get("detail_read")
+        )
+        settings = self.settings.read()
+        key = self._fingerprint(self.pack(sample), settings)
+        row = self.db.conn.execute(
+            "SELECT data_json,fingerprint FROM research_jobs WHERE owner_id=? "
+            "AND (fingerprint=? OR status IN ('running','complete')) "
+            "ORDER BY (status='running') DESC,(fingerprint=?) DESC,rowid DESC LIMIT 1",
+            (owner.get("creator_id", ""), key, key),
+        ).fetchone()
+        job = {**json.loads(row[0]), "stale": row[1] != key} if row else None
+        if not own:
+            message = "先连接账号并浏览自己的主页，以便挑选少量代表作品。"
+        elif not peers:
+            message = "尚无同行候选；先发现同类博主或浏览其主页。"
+        elif not ready:
+            message = "正文样本不足：请补读作品；至少需要自己的代表正文和每个同行的正文。"
+        else:
+            message = "已有正文可进行模型分析；未读正文和视频内容会列为证据缺口。"
+        return {
+            "strategy": self.strategy(), "ready": ready, "message": message,
+            "coverage": {"own_posts": len(own), "own_bodies": own_bodies,
+                         "peer_posts": len(peers), "peer_bodies": peer_bodies,
+                         "peer_creators": len(peer_ids)},
+            "sample": [{
+                **{key: post.get(key, "") for key in (
+                    "source_id", "role", "creator_id", "creator_name", "note_id", "title",
+                )},
+                "url": post.get("url", ""),
+                "has_body": _has_body(post),
+                "detail_read": bool(post.get("detail_read")),
+            } for post in sample],
+            "job": job,
+        }
+
+    def prepare(self) -> dict[str, Any]:
+        owner = self.creator.owner()
+        if not owner:
+            raise ValueError("请先连接自己的账号")
+        tasks = []
+        with self.db.conn:
+            self.db.conn.execute("BEGIN IMMEDIATE")
+            sample = self.sample()
+            self._freeze(sample, self.strategy())
+            for post in sample:
+                if post.get("detail_read") or not post.get("url"):
+                    continue
+                payload = {
+                    "note_id": post["note_id"], "creator_id": post["creator_id"],
+                    "note_url": post["url"], "creator_owner_id": owner["creator_id"],
+                    "creator_studio": True,
+                }
+                key = hashlib.sha256(_json(["detail", owner["creator_id"], post["note_id"]])
+                                     .encode()).hexdigest()
+                old = self.db.conn.execute(
+                    "SELECT t.status FROM creator_collection c JOIN xhs_tasks t ON t.id=c.task_id "
+                    "WHERE c.job_key=?", (key,),
+                ).fetchone()
+                if old and old[0] in {"pending", "in_progress"}:
+                    continue
+                task_id = self.creator.queue.enqueue_with_id("detail", payload, daily_budget=14)
+                if task_id:
+                    tasks.append(task_id)
+                    self.db.conn.execute(
+                        "INSERT OR REPLACE INTO creator_collection VALUES(?,?,?)",
+                        (key, task_id, datetime.now(UTC).isoformat()),
+                    )
+        return {
+            "queued": len(tasks), "task_ids": tasks,
+            "message": (f"已安排 {len(tasks)} 篇正文补读，保持小红书扩展在线；每篇至少间隔60秒。"
+                        if tasks else "没有新增任务：正文已读取、任务已排队或今日补读额度已用完。"),
+        }
+
+    def start(self) -> dict[str, Any]:
+        with self._lock, self.db.conn:
+            # Keep account selection, evidence snapshot, and job reservation atomic.
+            self.db.conn.execute("BEGIN IMMEDIATE")
+            state = self.state()
+            if not state["ready"]:
+                raise ValueError(state["message"])
+            settings = self.settings.read()
+            if not settings.public()["configured"]:
+                raise ValueError("请先配置模型服务")
+            if state["job"] and (
+                state["job"]["status"] == "running"
+                or (state["job"]["status"] == "complete" and not state["job"]["stale"])
+            ):
+                return dict(state["job"])
+            if self.db.conn.execute(
+                "SELECT 1 FROM research_jobs WHERE status='running' LIMIT 1"
+            ).fetchone():
+                raise ValueError("已有一份模型报告正在生成，请等它完成后再提交")
+            owner = self.creator.owner() or {}
+            sample = self.sample()
+            pack = self.pack(sample)
+            job: dict[str, Any] = {
+                "id": str(uuid.uuid4()), "status": "running", "error": "", "report": None,
+                "created_at": datetime.now(UTC).isoformat(), "model": settings.model,
+                "provider": settings.provider, "usage": {},
+            }
+            with self.db.conn:
+                self._freeze(sample, self.strategy())
+                self.db.conn.execute(
+                    "INSERT INTO research_jobs VALUES(?,?,?,?,?)",
+                    (job["id"], owner["creator_id"], self._fingerprint(pack, settings),
+                     "running", _json(job)),
+                )
+            self._executor.submit(self._run, job.copy(), settings, pack, sample)
+            return job
+
+    def _run(self, job: dict[str, Any], settings: ModelSettings, pack: dict[str, Any],
+             sample: list[dict[str, Any]]) -> None:
+        try:
+            raw, usage = ModelClient(settings).generate(SYSTEM_PROMPT, pack)
+            job["usage"] = usage
+            try:
+                report = validate_report(raw, pack["posts"])
+            except ValueError as exc:
+                raise ModelError(
+                    "模型报告结构或原文引用校验未通过，未展示不可靠结论；可手动重试"
+                ) from exc
+            report.update({
+                "sources": [{
+                    "source_id": post["source_id"], "title": post["title"],
+                    "creator_name": post["creator_name"], "role": post["role"],
+                    # Keep the local evidence link usable. URLs and their access
+                    # parameters are never part of the outbound model pack.
+                    "url": post.get("url", ""),
+                } for post in sample],
+                "generated_at": datetime.now(UTC).isoformat(),
+                "model": settings.model, "provider": settings.provider, "usage": usage,
+            })
+            report["limitations"].extend([
+                "只研究所选少量作品；没有分析图片、视频声音或完整账号历史。",
+                "未提供点赞者或曝光数据；受众描述均为待验证的内容兴趣假设。",
+                "改稿对象是所选样本中时间最新的作品；发布新作品后请重新选样。",
+            ])
+            missing = [post["source_id"] for post in pack["posts"] if not post["body"]]
+            if missing:
+                report["limitations"].append("这些样本只有标题，无正文：" + "、".join(missing))
+            if any(post["body_truncated"] for post in pack["posts"]):
+                report["limitations"].append("较长正文仅使用前5000字符。")
+            if sample and not any(post.get("published_at") for post in sample
+                                  if post["role"] == "own"):
+                report["limitations"].append("发布时间未知，首篇只是选中作品，不能确认是最新稿。")
+            job.update(status="complete", report=report)
+        except ModelError as exc:
+            job.update(status="failed", error=str(exc))
+        except Exception:
+            # Never expose raw model output or sensitive exception details.
+            job.update(status="failed", error="分析未完成；请检查模型设置后手动重试")
+        with self.db.conn:
+            self.db.conn.execute(
+                "UPDATE research_jobs SET status=?,data_json=? WHERE id=?",
+                (job["status"], _json(job), job["id"]),
+            )
