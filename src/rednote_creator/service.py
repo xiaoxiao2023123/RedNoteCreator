@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
-from rednote_creator import activity, peer_comparison
+from rednote_creator import activity, peer_comparison, peer_study
 from rednote_creator.activity import publication_time
 from rednote_creator.analysis import (
     audience,
@@ -55,6 +55,7 @@ class CreatorService:
                 job_key TEXT PRIMARY KEY, task_id TEXT NOT NULL, queued_at TEXT NOT NULL);
         """)
         peer_comparison.initialize(self)
+        peer_study.initialize(self)
         self.db.conn.commit()
         self.queue = TaskQueue(db)
 
@@ -527,7 +528,7 @@ class CreatorService:
             return self._discover(manual=manual)
 
     def _discover(self, *, manual: bool) -> dict[str, Any]:
-        owner, own, peers, _ = self._data()
+        owner = self.owner()
         if not owner:
             return {
                 "queued": 0,
@@ -553,19 +554,11 @@ class CreatorService:
             )
         ]
         jobs.extend(("search", {"keyword": keyword}) for keyword in keywords)
-        excluded = set(core["excluded_peer_ids"])
-        comparisons = [peer for peer in compare_peers(
-            profile(own), peers, {p["creator_id"]: p for p in self._rows("creator_profiles")}
-        ) if peer["creator_id"] not in excluded] if core["status"] == "ready" else []
-        jobs.extend(
-            ("creator", {"creator_id": peer["creator_id"], "creator_url": peer["profile_url"]})
-            for peer in comparisons[:3]
-        )
         task_ids = []
         search_task_ids = []
         search_pending = 0
         today = datetime.now(UTC).date().isoformat()
-        spent = {"own": 0, "peer": 0}
+        own_spent = 0
         for row in self.db.conn.execute(
             "SELECT t.payload_json,t.status FROM creator_collection c "
             "JOIN xhs_tasks t ON t.id=c.task_id WHERE c.queued_at>=? AND t.type='creator' "
@@ -573,13 +566,11 @@ class CreatorService:
             (today, owner["creator_id"]),
         ).fetchall():
             existing = json.loads(row["payload_json"])
-            if existing.get("creator_studio") and not (manual and row["status"] == "failed"):
-                category = "own" if existing.get("creator_self") else "peer"
-                spent[category] += 1
+            if existing.get("creator_self") and not (manual and row["status"] == "failed"):
+                own_spent += 1
         budget_exhausted = False
         for task_type, payload in jobs:
             is_search = task_type == "search"
-            category = "own" if payload.get("creator_self") else "peer"
             payload["creator_studio"] = True
             payload["creator_owner_id"] = owner["creator_id"]
             key = hashlib.sha256(_json([task_type, payload]).encode()).hexdigest()
@@ -595,7 +586,7 @@ class CreatorService:
                 repeat = manual and (is_search or old["status"] == "failed")
                 if old["queued_at"][:10] == today and not repeat:
                     continue
-            if not is_search and spent[category] >= (1 if category == "own" else 3):
+            if not is_search and own_spent >= 1:
                 budget_exhausted = True
                 continue
             task_id = self.queue.enqueue_with_id(
@@ -605,7 +596,7 @@ class CreatorService:
                 if is_search:
                     search_task_ids.append(task_id)
                 else:
-                    spent[category] += 1
+                    own_spent += 1
                 task_ids.append(task_id)
                 self.db.conn.execute(
                     "INSERT OR REPLACE INTO creator_collection VALUES(?,?,?)",

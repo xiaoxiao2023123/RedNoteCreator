@@ -21,6 +21,10 @@ class SampleSelection(BaseModel):
     strategy: Literal["representative", "recent"]
 
 
+class PeerStudyRequest(BaseModel):
+    refresh: bool = False
+
+
 def create_router(service: CreatorService, research: ResearchService,
                   automatic: AutomaticResearch | None = None) -> APIRouter:
     """Register creator endpoints behind Host, Origin and write-header validation."""
@@ -107,6 +111,13 @@ def create_router(service: CreatorService, research: ResearchService,
     @router.post("/discover")
     def discover() -> dict[str, Any]:
         return service.discover(manual=True)
+
+    @router.post("/peer-study", status_code=202)
+    def run_peer_study(payload: PeerStudyRequest) -> dict[str, Any]:
+        try:
+            return research.peer_study.start(refresh=payload.refresh)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @router.post("/draft")
     def draft(payload: Draft) -> dict[str, Any]:

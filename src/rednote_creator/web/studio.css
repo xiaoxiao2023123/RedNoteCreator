@@ -404,29 +404,6 @@ footer {
     scroll-behavior: auto;
   }
 }
-.task-details {
-  margin: 10px 0 20px;
-  padding: 13px 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: #fafcf8;
-}
-.task-row {
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-  font-size: 13px;
-}
-.task-row:first-child {
-  border-top: 0;
-}
-.task-row p,
-.task-row small {
-  margin: 4px 0;
-  overflow-wrap: anywhere;
-}
-.task-error {
-  color: #944832;
-}
 select { display:block; width:100%; min-width:0; border:1px solid #d4dfd4; border-radius:8px; padding:10px 12px; background:#fcfdfb; color:var(--ink); font:inherit; margin-top:7px; }
 .button-row { display:flex; gap:10px; flex-wrap:wrap; margin:15px 0; }
 .research-consent { background:var(--soft); border:1px solid var(--line); border-radius:12px; padding:18px; margin:20px 0; font-size:13px; }

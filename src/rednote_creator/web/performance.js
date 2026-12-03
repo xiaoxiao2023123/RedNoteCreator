@@ -335,13 +335,16 @@ function publicChange(change, label) {
 }
 function renderPeerComparison() {
   const target = $('performance-peer-content'); target.replaceChildren(); const comparison = report?.peer_comparison || {};
-  target.append(node('h3', '与定位相近的账号对照公开表现'));
+  target.append(node('h3', '模型选出的相似账号 · 公开表现'));
   target.append(node('p', comparison.scope_note || '仅比较公开可见的点赞、收藏和评论；没有同行的曝光、停留、涨粉或私密后台数据。', 'subtle'));
   if (comparison.period) target.append(node('p', `${comparison.period.label || '发布样本区间'}：${timeLabel(comparison.period.start)} 至 ${timeLabel(comparison.period.end)}`, 'subtle'));
-  const confirmed = items(comparison.confirmed).filter((peer) => peer.relation === 'same_position');
-  if (!confirmed.length) target.append(node('p', '本次尚无经当前账号报告确认的同定位同行。写法参考与未验证候选不进入表现比较；已有自己的数据仍可复盘。', 'empty'));
+  const confirmed = items(comparison.confirmed).filter((peer) => peer.relation === 'same_position').slice(0, 2);
+  if (!confirmed.length) {
+    const link = node('a', '前往相似账号', 'text-link'); link.href = '#similar-creators';
+    target.append(node('p', '模型选出相似账号后，公开表现会显示在这里。', 'empty'), link);
+  }
   for (const peer of confirmed) {
-    const card = node('article', '', 'research-work'); card.append(node('h3', peer.display_name || peer.creator_id), node('span', '定位相近 · 公开样本对照', 'chip'), node('p', peer.reason));
+    const card = node('article', '', 'research-work'); card.append(node('h3', `${peer.rank ? `${peer.rank}. ` : ''}${peer.display_name || peer.creator_id}`), node('p', peer.reason));
     if (peer.account) {
       const overview = table(['账号', report?.period_analysis?.mode === 'selected' ? '本期 / 上期已见发稿' : '已见公开发稿', '公开点赞累计', '公开收藏累计', '公开评论累计']);
       for (const [key, label] of [['own', '自己'], ['peer', peer.display_name || '同行']]) {
@@ -353,6 +356,29 @@ function renderPeerComparison() {
         overview.body.append(row);
       }
       card.append(overview.wrap, node('p', '账号对照覆盖各自已见的公开作品，可能混合不同体裁；累计互动不是本期新增互动。上期发稿量使用相邻等长发布时间区间，两个时段的采集覆盖可能不同。', 'subtle'));
+    }
+    if (peer.explanation) {
+      const analysis = node('div', '', 'group');
+      const period = comparison.explanation_period;
+      analysis.append(node('h4', '表现差异可能从哪里来'));
+      if (period) analysis.append(node('p', `模型解读参考 ${period.start} 至 ${period.end} 发布的作品。`, 'subtle'));
+      analysis.append(node('p', peer.explanation.observation));
+      if (items(peer.explanation.sources).length) analysis.append(node('strong', '模型推测的内容因素'));
+      analysis.append(node('p', peer.explanation.hypothesis), node('p', peer.explanation.limitation, 'subtle'));
+      for (const source of items(peer.explanation.sources)) {
+        const url = publicXhsUrl(source.url);
+        if (url) {
+          const link = node('a', source.title, 'text-link');
+          link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          const row = node('p'); row.append(link);
+          if (Number.isInteger(source.likes)) row.append(document.createTextNode(` · ${source.likes} 赞`));
+          analysis.append(row);
+        }
+      }
+      card.append(analysis);
+    } else if (comparison.study_status) {
+      const waiting = comparison.study_status === 'failed' ? '模型解读未完成，可在相似账号区重试。' : '公开表现解读正在准备。';
+      card.append(node('p', waiting, 'subtle'));
     }
     if (peer.sample_note) card.append(node('p', peer.sample_note, 'subtle'));
     if (!items(peer.strata).length) card.append(node('p', '尚无双方同体裁、同发布区间的公开样本，不硬凑比较。', 'empty'));
@@ -369,11 +395,6 @@ function renderPeerComparison() {
     }
     if (items(peer.strata).length) card.append(strata);
     target.append(card);
-  }
-  for (const [key, title] of [['writing_references', '仅作写法参考'], ['pending', '待验证候选'], ['excluded', '不宜比较的候选']]) {
-    const peers = items(comparison[key]); if (!peers.length) continue;
-    const detail = node('details', '', 'group'); detail.append(node('summary', `${title}（${key === 'pending' ? comparison.pending_count ?? peers.length : peers.length}）`));
-    for (const peer of peers) detail.append(node('p', `${peer.display_name || peer.creator_id}：${peer.reason || '尚未获得本账号当前报告的同定位判断。'}`)); target.append(detail);
   }
   target.append(node('p', '公开互动受到稿龄、样本覆盖和推荐流量影响，不代表账号完整表现，也不形成质量排名。', 'subtle'));
   const limitations = node('details', '', 'group'); limitations.append(node('summary', '公开数据覆盖与观察口径'));
@@ -416,6 +437,12 @@ function changeView(view) {
     $(`performance-${button.dataset.view}`).hidden = !selected;
   }
 }
+function followPeerAnchor() {
+  if (window.location.hash !== '#performance-peers') return;
+  changeView('peers');
+  $('performance-peers').scrollIntoView({ block: 'start' });
+}
+window.addEventListener('hashchange', followPeerAnchor);
 for (const button of document.querySelectorAll('.performance-tabs [role=tab]')) {
   button.addEventListener('click', () => changeView(button.dataset.view));
   button.addEventListener('keydown', (event) => {
@@ -462,7 +489,7 @@ window.addEventListener('rnc:state', (event) => {
     epoch++; loading = false; writing = false; periodRange = null; periodDirty = false; exposureBand = ''; lastLoaded = 0; bindingDirty = false; editingTopic = false; report = null; owner = current;
     feedback(''); $('performance-binding-confirm').checked = false;
     $('performance-comparison-topic').value = ''; $('performance-comparison-format').value = ''; $('performance-comparison-window').value = 'latest';
-    $('performance-topic-window').value = 'latest'; $('performance-post-detail').open = false; changeView('account');
+    $('performance-topic-window').value = 'latest'; $('performance-post-detail').open = false; changeView('account'); followPeerAnchor();
     render({ owner_id: current?.creator_id, sync: { owner_id: current?.creator_id, enabled: true }, posts: [] });
   } else owner = current;
   void refresh();

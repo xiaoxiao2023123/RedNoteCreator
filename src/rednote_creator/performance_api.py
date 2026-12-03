@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, HTTPException
 
 from rednote_creator.peer_comparison import build_peer_comparison
+from rednote_creator.peer_study import current_study
 from rednote_creator.performance import PerformanceService
 from rednote_creator.performance_models import (
     OwnerInput,
@@ -16,6 +17,7 @@ from rednote_creator.performance_models import (
     SyncResult,
     TopicInput,
 )
+from rednote_creator.positioning import build_core_positioning
 
 if TYPE_CHECKING:
     from rednote_creator.service import CreatorService
@@ -39,12 +41,23 @@ def create_performance_router(service: CreatorService) -> APIRouter:
         with service.db.conn:
             service.db.conn.execute("BEGIN")
             data = performance.report(period_start, period_end)
+            study = current_study(service, build_core_positioning(service))
             selected = data["period_analysis"]["period"]
+            if period_start is None and study.get("period"):
+                selected = study["period"]
             data["peer_comparison"] = build_peer_comparison(
                 service, owner_id=data["owner_id"] or "",
                 period_start=date.fromisoformat(selected["start"]) if selected["start"] else None,
                 period_end=date.fromisoformat(selected["end"]) if selected["end"] else None,
+                shortlist=study.get("candidates", []),
             )
+            comparison = data["peer_comparison"]
+            comparison["study_status"] = study.get("status")
+            comparison["explanation_period"] = study.get("period") or None
+            explanation = {item["creator_id"]: item for item in study.get("explanations", [])}
+            for peer in comparison["confirmed"]:
+                peer.pop("examples", None)
+                peer["explanation"] = explanation.get(peer["creator_id"])
             return data
 
     @router.get("/performance-sync")

@@ -108,6 +108,7 @@ const assert = require("node:assert/strict");
     rows: (items) => Array.isArray(items) ? items : [], node: element,
     labeled: (label, value) => element("p", `${label}：${value}`),
     sourceLink: (value) => element("span", value.title), modelLabel: (value) => value, discovering: false,
+    publicXhsUrl: () => "", message: () => {},
   };
   require("node:vm").runInNewContext(researchSource.slice(researchSource.indexOf("function publicationTime("), researchSource.indexOf("function citations(")), positioningContext);
   const renderCore = positioningContext.renderCorePositioning;
@@ -135,11 +136,13 @@ const assert = require("node:assert/strict");
   assert.match(positioningContext.$("creator-positioning-facets").textContent, /表达方式第一人称日记/);
   assert.match(positioningContext.$("creator-positioning-generated").textContent, /报告生成时间：2026\/12\/2/);
   assert.match(positioningContext.$("creator-positioning-publication").textContent, /最新发稿时间：2026\/11\/25/);
-  assert.equal(positioningContext.$("creator-positioning-queries").textContent, "工程师日记匹配表达方式");
+  renderCore(core, { peer_study: { status: "complete", candidates: [{ rank: 1, display_name: "模型同行", reason: "第一人称记录", sources: [] }] } });
+  assert.match(positioningContext.$("peer-content").textContent, /模型同行.*第一人称记录/);
+  assert.equal(ids.includes("task-details"), false);
   positioningContext.discovering = true; renderCore(core);
   assert.equal(positioningContext.$("creator-positioning-discover").disabled, true);
   renderCore(null, { message: "已切换账号" });
-  assert.equal(positioningContext.$("creator-positioning-queries").textContent, "");
+  assert.equal(positioningContext.$("peer-content").textContent, "");
   assert.doesNotMatch(positioningContext.$("creator-positioning-evidence-content").textContent, /旧版依据/);
   assert.equal(positioningContext.publicationTime("invalid-date"), "日期未知");
   assert.equal(positioningContext.publicationTime("2026-11-25"), "2026-11-25");

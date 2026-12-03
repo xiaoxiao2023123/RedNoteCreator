@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from rednote_creator.activity import peer_activity
 from rednote_creator.llm import ModelClient, ModelError, ModelSettings, SettingsStore
+from rednote_creator.peer_study import PeerStudy, current_study
 from rednote_creator.positioning import (
     build_core_positioning,
     build_positioning_sources,
@@ -61,6 +62,7 @@ class ResearchService:
         }
         self._lock = threading.RLock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="research")
+        self.peer_study = PeerStudy(creator, settings, self._executor)
         self.db.conn.executescript("""
             CREATE TABLE IF NOT EXISTS research_selection (
                 owner_id TEXT PRIMARY KEY, strategy TEXT NOT NULL, note_ids_json TEXT);
@@ -147,7 +149,12 @@ class ResearchService:
     def _positioning_peers(
         self, peers: dict[str, list[dict[str, Any]]],
     ) -> dict[str, list[dict[str, Any]]]:
-        if build_core_positioning(self.creator)["status"] == "ready":
+        core = build_core_positioning(self.creator)
+        study = current_study(self.creator, core)
+        if study.get("candidates"):
+            return {item["creator_id"]: peers[item["creator_id"]] for item in study["candidates"]
+                    if item["creator_id"] in peers}
+        if core["status"] == "ready":
             return peers
         # Bootstrap our own positioning without fetching or waiting on historical candidates.
         return {creator: readable for creator, posts in peers.items()
@@ -295,13 +302,15 @@ class ResearchService:
             message = "可以先分析自己的正文；尚无近30天发布已确认且可比较的同行样本。"
         else:
             message = "已有正文可进行模型分析；未读正文和视频内容会列为证据缺口。"
+        core = build_core_positioning(self.creator)
         return {
             "owner_id": owner.get("creator_id"),
             "strategy": self.strategy(), "ready": ready, "message": message,
             "settings_error": settings_error,
             "revision_source_ids": revision_ids, "prompt_version": PROMPT_VERSION,
             "title_overview": title_overview(self.creator._data()[1], sample),
-            "core_positioning": build_core_positioning(self.creator),
+            "core_positioning": core,
+            "peer_study": current_study(self.creator, core),
             "coverage": {"own_posts": len(own), "own_bodies": own_bodies,
                          "own_required_bodies": required_bodies, "own_details": own_details,
                          "peer_posts": len(peers), "peer_bodies": peer_bodies,

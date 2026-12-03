@@ -88,11 +88,29 @@ function renderCorePositioning(core, data = {}) {
     evidence.append(card);
   }
   if (!sources.length) evidence.append(node("p", "尚无这份定位可核验的作品日期记录，旧报告也不会用当前采集数据回填。", "subtle"));
-  const discovery = core?.discovery || {};
-  $("creator-positioning-discovery-message").textContent = discovery.message || "先生成有正文依据的核心定位，再按身份、主线、表达方式和读者需求寻找同行。";
-  const queries = $("creator-positioning-queries"); queries.replaceChildren();
-  for (const query of rows(discovery.queries)) { const row = node("div", "", "sample-row"); row.append(node("strong", query.keyword), node("p", query.reason, "subtle")); queries.append(row); }
-  $("creator-positioning-discover").disabled = discovering || status !== "ready" || discovery.status !== "ready";
+  renderPeerStudy(core, data.peer_study);
+}
+function renderPeerStudy(core, study) {
+  const busy = ["searching", "ranking", "collecting", "explaining"].includes(study?.status);
+  const button = $("creator-positioning-discover");
+  button.disabled = discovering || busy || core?.status !== "ready" || core.discovery?.status !== "ready";
+  button.textContent = study?.status === "complete" ? "重新搜索并分析"
+    : study?.candidates?.length && !busy ? "更新公开表现解读" : "用模型找相似账号";
+  if (!discovering) message("creator-positioning-feedback", study?.message
+    || (core?.status === "ready" ? "已有搜索结果会优先用来分析。" : "先生成核心定位，再找相似账号。"), study?.status === "failed");
+  const target = $("peer-content");
+  target.replaceChildren();
+  for (const candidate of rows(study?.candidates)) {
+    const card = node("article", "", "research-work");
+    const name = node("h3", `${candidate.rank}. ${candidate.display_name}`);
+    const url = publicXhsUrl(candidate.profile_url);
+    if (url) { const link = node("a", name.textContent); link.href = url; link.target = "_blank"; link.rel = "noopener noreferrer"; name.replaceChildren(link); }
+    card.append(name, node("p", candidate.reason));
+    const notes = node("ul", "", "plain-list");
+    for (const source of rows(candidate.sources)) { const row = node("li"); row.append(sourceLink(source)); notes.append(row); }
+    card.append(notes);
+    target.append(card);
+  }
 }
 function citations(items, sources) {
   const container = node("div", "", "research-citations");
@@ -461,7 +479,7 @@ $("creator-positioning-discover").addEventListener("click", async () => {
   discovering = true; renderCorePositioning(core, research);
   message("creator-positioning-feedback", "正在按当前定位安排同行采集…");
   try {
-    const result = await api("discover", {});
+    const result = await api("peer-study", { refresh: research.peer_study?.status === "complete" });
     if (generation !== ownerGeneration) return;
     message("creator-positioning-feedback", result.message || `已安排 ${result.queued || 0} 个采集任务。`);
     await refreshResearch();

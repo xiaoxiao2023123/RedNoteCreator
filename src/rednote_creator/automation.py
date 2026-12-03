@@ -144,7 +144,6 @@ class AutomaticResearch:
             ) and snapshot["coverage"]["peer_creators"] > 0
             if not complete_sample:
                 self.research.creator.discover()
-                self.research.creator.verify_peer_activity()
                 self.research.include_active_peers()
                 self.research.prepare(retry_failed=False)
                 pending = self.db.conn.execute(
@@ -177,6 +176,8 @@ class AutomaticResearch:
     def start(self) -> None:
         def loop() -> None:
             while not self._stop.wait(2):
+                with suppress(Exception):
+                    self.research.peer_study.advance()
                 try:
                     self.tick()
                 except Exception:

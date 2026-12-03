@@ -63,25 +63,22 @@
     </section>
     <section class="panel" id="similar-creators" aria-labelledby="similar-creators-title">
       <p class="eyebrow">03 · 相似账号</p><h2 id="similar-creators-title">谁与你定位相近，为什么</h2>
-      <p class="muted">以创作档案中的核心定位为依据，比较身份、内容主线、表达方式与读者需求。只有共同话题的账号不会直接当作同定位同行。</p>
-        <div class="creator-discovery"><h4>按定位寻找相似创作者</h4><p id="creator-positioning-discovery-message" class="subtle"></p><div id="creator-positioning-queries"></div><button id="creator-positioning-discover" type="button" disabled>按这个定位找同行</button><p class="subtle">可按需重新搜索，无需等待次日。扩展会依次采集，搜索免费，候选仍需阅读正文验证。</p><p id="creator-positioning-feedback" role="status" aria-live="polite"></p></div>
-      <div id="research-peer-report" class="stack"><p class="empty">尚无经过正文验证的同行，先完成核心定位。</p></div>
-    <details class="group" id="peers"><summary>待验证候选与采集进度</summary>
-      <div class="section-heading"><div><p class="eyebrow">规则初筛 · 待阅读验证</p><h3>待阅读验证的候选</h3></div></div>
-      <p class="muted">候选可来自已浏览主页或历史采集；新的搜索使用上方核心定位计划。阅读正文后再核对身份、表达方式与读者需求。采集任务由已连接的浏览器插件执行。采集按本地节奏逐项执行，默认至少间隔 1 分钟；遇到访问限制会暂停。排队期间也可以手动浏览同行主页补充内容。</p>
-      <p id="task-status" class="muted" role="status"></p>
-      <details id="task-details" class="task-details" hidden><summary>查看采集任务明细</summary><div id="task-list"></div></details>
-      <div id="peer-content" class="peer-grid"><p class="empty">先连接账号并采集自己的作品，再开始发现。</p></div>
-    </details>
+      <p class="muted">模型根据你的定位和候选作品选出最相似的最多两位，并解读他们的公开表现。</p>
+      <div class="button-row"><button id="creator-positioning-discover" type="button" disabled>用模型找相似账号</button></div>
+      <p class="subtle">分析会把定位摘要、候选作品和公开互动数据发送给已选模型，可能产生用量费用。</p>
+      <p id="creator-positioning-feedback" class="muted" role="status" aria-live="polite"></p>
+      <div id="peer-content" class="peer-grid"></div>
+      <a class="text-link" href="#performance-peers">查看相似账号的公开表现 ↓</a>
     </section>
     <section class="panel" id="recent-revisions" aria-labelledby="recent-revisions-title">
       <p class="eyebrow">04 · 最近两篇改稿</p><h2 id="recent-revisions-title">最近两篇，优先改什么</h2>
       <p class="muted">只针对已采集且发布时间可靠的最近两篇，每篇最多三条建议；解释为什么改、同行怎样做，以及如何验证。</p>
       <div id="research-report" class="stack"><p class="empty">完成正文分析后，最近两篇的改稿建议会显示在这里。</p></div>
+      <details class="group"><summary>本次改稿使用的同行参考</summary><div id="research-peer-report" class="stack"></div></details>
     </section>
     <section class="panel" id="performance" aria-labelledby="performance-title">
       <div class="section-heading"><div><p class="eyebrow">05 · 账号数据对比</p><h2 id="performance-title">账号数据对比</h2></div><button id="performance-refresh" class="secondary" type="button">刷新记录</button></div>
-      <p class="muted">已有历史记录就可以分析，无需等待今天同步。先看账号贡献，再比较主题、稿件和可对照同行；时间口径不同的数据只作描述。</p>
+      <p class="muted">同行对照使用上方模型选出的前两位，查看他们的公开表现和可能原因。</p>
       <p id="performance-summary" class="muted"></p>
       <p id="performance-feedback" class="muted" role="status" aria-live="polite"></p>
       <div class="performance-tabs" role="tablist" aria-label="表现分析视角"><button id="performance-tab-account" type="button" role="tab" aria-selected="true" aria-controls="performance-account" data-view="account">账号总览</button><button id="performance-tab-topics" type="button" role="tab" aria-selected="false" aria-controls="performance-topics" data-view="topics" tabindex="-1">主题变化</button><button id="performance-tab-posts" type="button" role="tab" aria-selected="false" aria-controls="performance-posts" data-view="posts" tabindex="-1">稿件对比</button><button id="performance-tab-peers" type="button" role="tab" aria-selected="false" aria-controls="performance-peers" data-view="peers" tabindex="-1">同行对照</button></div>

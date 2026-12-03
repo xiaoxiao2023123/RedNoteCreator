@@ -158,6 +158,7 @@ def _change(service: CreatorService, owner_id: str, creator_id: str,
 def build_peer_comparison(
     service: CreatorService, owner_id: str | None = None,
     period_start: date | None = None, period_end: date | None = None,
+    *, shortlist: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """No model invocation or qualification by shared topic; no popularity ranking."""
     now = current_time().astimezone(UTC)
@@ -215,7 +216,15 @@ def build_peer_comparison(
         else:
             peers[post["creator_id"]].append(post)
     profiles = {p["creator_id"]: p for p in service._rows("creator_profiles")}
-    relations = {item["creator_id"]: item for item in _latest_relations(service, owner_id)}
+    if shortlist is None:
+        relations = {item["creator_id"]: item for item in _latest_relations(service, owner_id)}
+        ordered_peers = sorted(peers)
+    else:
+        relations = {item["creator_id"]: item | {
+            "relation": "same_position", "selection_reason": item["reason"],
+        } for item in shortlist[:2]}
+        ordered_peers = list(relations)
+        result["limitations"][0] = "比较名单沿用模型选出的相似账号，结果只覆盖已见公开作品。"
 
     def within(posts: list[dict[str, Any]], lower: datetime,
                upper: datetime) -> list[dict[str, Any]]:
@@ -227,11 +236,12 @@ def build_peer_comparison(
 
     own_previous = within(own, previous_start, previous_end)
     own = within(own, start, end)
-    for creator_id, posts in sorted(peers.items()):
+    for creator_id in ordered_peers:
+        posts = peers.get(creator_id, [])
         relation = relations.get(creator_id, {})
         item: dict[str, Any] = {
             "creator_id": creator_id, "display_name": profiles.get(creator_id, {}).get(
-                "display_name", creator_id),
+                "display_name", relation.get("display_name", creator_id)),
             "relation": relation.get("relation", "pending"),
             "reason": relation.get("selection_reason", "尚无正文报告确认同定位"),
         }
@@ -240,6 +250,13 @@ def build_peer_comparison(
         if category == "confirmed":
             current = within(posts, start, end)
             previous = within(posts, previous_start, previous_end)
+            if shortlist is not None:
+                item["rank"] = relation["rank"]
+                liked = sorted((p for p in current if p.get("like_count") is not None),
+                               key=lambda p: p["like_count"])
+                # Show material from both ends and the middle, including ordinary posts.
+                examples = ([liked[0], liked[len(liked) // 2], liked[-1]] if liked else [])
+                item["examples"] = list({p["note_id"]: p for p in examples + current[:3]}.values())
             item["account"] = {}
             for key, current_posts, previous_posts in (
                 ("own", own, own_previous), ("peer", current, previous),

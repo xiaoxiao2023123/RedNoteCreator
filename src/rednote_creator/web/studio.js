@@ -1,5 +1,5 @@
 import { requestJson } from "./api.js";
-import { publicXhsUrl, ownerFromForm, taskSummary, peerEmptyMessage } from "./view-model.js";
+import { publicXhsUrl, ownerFromForm } from "./view-model.js";
 import "./research.js";
 import "./performance.js";
 
@@ -95,49 +95,6 @@ function renderProfile(profile, guidance) {
   if (guidance?.length) target.append(node("h3", "接下来可以尝试", "group"), suggestions(guidance));
 }
 
-function renderPeers(peers = [], tasks = [], hasOwner = false) {
-  const target = $("peer-content");
-  target.replaceChildren();
-  if (!peers.length) {
-    target.append(node("p", peerEmptyMessage(tasks, hasOwner), "empty"));
-    return;
-  }
-  for (const peer of peers) {
-    const card = node("article", "", "peer");
-    const url = publicXhsUrl(peer.profile_url);
-    const heading = node("h3");
-    const name = node(url ? "a" : "span", peer.display_name || peer.creator_id);
-    if (url) { name.href = url; name.target = "_blank"; name.rel = "noopener noreferrer"; }
-    heading.append(name);
-    card.append(heading, node("small", `比较了 ${peer.post_count || 0} 篇作品 · 内容相似度 ${Math.round(Number(peer.similarity || 0) * 100)}%（本地规则）`));
-    if (peer.match_basis === "weak_title_overlap") card.append(node("p", "仅发现标题文字相似，尚不能确认同主题或同风格；请先打开作品核对。", "subtle"));
-    card.append(node("p", `共同主题：${(peer.shared_topics || []).join("、") || "暂无明确共同主题"}`));
-    card.append(node("p", `共同表达：${(peer.shared_styles || []).join("、") || "暂未识别；需要更多正文判断风格"}`, "muted"));
-    card.append(node("h3", "与你的区别"), lines(peer.differences));
-    card.append(node("h3", "值得学习的地方"), lines(peer.learning_points), evidence(peer.evidence));
-    target.append(card);
-  }
-}
-
-function renderTasks(tasks = []) {
-  const summary = taskSummary(tasks);
-  $("task-status").textContent = summary.text;
-  $("task-details").hidden = tasks.length === 0;
-  $("task-list").replaceChildren(...tasks.map((task) => {
-    const type = { search: "搜索同行作品", creator: "作者主页采集" }[task.type] || "采集任务";
-    const status = { pending: "排队中", running: "采集中", claimed: "采集中", in_progress: "采集中", completed: "已完成", failed: "失败" }[task.status] || String(task.status || "状态未知");
-    const row = node("div", "", "task-row");
-    row.append(node("strong", `${type} · ${status}`));
-    if (task.keyword) row.append(node("p", `检索词：${task.keyword}`, "subtle"));
-    if (Number.isInteger(task.result_count)) row.append(node("p", `返回 ${task.result_count} 条作品`, "subtle"));
-    if (task.error) row.append(node("p", task.error, "task-error"));
-    else if (task.status === "failed") row.append(node("p", "后台未提供失败原因，请打开扩展检查连接和采集状态。", "subtle"));
-    if (task.id) row.append(node("small", `任务 ${String(task.id).slice(0, 8)}`));
-    return row;
-  }));
-  return summary;
-}
-
 function renderAudience(report = {}, coverage = {}) {
   const target = $("audience-content");
   target.replaceChildren();
@@ -200,10 +157,8 @@ function render(data) {
   }));
   const report = data.report || {};
   renderProfile(report.profile, report.guidance);
-  renderPeers(report.peers, data.tasks, Boolean(owner));
   renderAudience(report, coverage);
   $("limitations").replaceChildren(lines(report.limitations));
-  renderTasks(data.tasks);
   $("connection").textContent = "已连接本地服务";
 }
 
