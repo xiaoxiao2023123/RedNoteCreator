@@ -102,8 +102,12 @@ class AutomaticResearch:
         if (not saved_key or (owner is not None and owner != row[0])
                 or (key is not None and key != saved_key)):
             raise ValueError("分析任务与账号或模型配置不一致，请刷新后重试")
+        completed_message = (
+            "核心定位已生成；同行比较与改稿未通过校验，可手动重试，不会自动再次调用模型。"
+            if (saved.get("report") or {}).get("partial") else "首次分析已完成。"
+        )
         self._update(
-            saved["status"], "首次分析已完成。" if saved["status"] == "complete"
+            saved["status"], completed_message if saved["status"] == "complete"
             else saved.get("error") or "模型正在阅读实际正文，完成后会自动展示。",
             job["id"], owner=str(row[0]), key=str(saved_key),
         )

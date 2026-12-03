@@ -18,6 +18,7 @@ let ownerGeneration = 0;
 let currentOwnerId;
 let currentCatalog = [];
 let modelBusy = true;
+let discovering = false;
 
 const node = (tag, text = "", className = "") => {
   const element = document.createElement(tag);
@@ -52,6 +53,46 @@ function sampleExplanation(sample) {
   const reason = sample.sample_reason || (sample.role === "peer" ? "近期活跃同行正文对照" : "未提供");
   const group = sample.title_group ? ` · 标题分组：${sample.title_group}` : sample.role === "own" ? " · 标题分组：未提供" : "";
   return `选中理由：${reason}${group}`;
+}
+function publicationTime(value) {
+  if (!value) return "日期未知";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "日期未知";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return String(value);
+  return date.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+}
+function renderCorePositioning(core, data = {}) {
+  const status = core?.status || "missing";
+  const positioning = core?.positioning || {};
+  const publication = core?.publication || {};
+  const sources = rows(core?.sources);
+  $("creator-positioning-status").textContent = ({ ready: "当前定位", outdated: "历史定位 · 待更新", missing: "尚未生成定位" })[status] || "定位状态待核实";
+  $("creator-positioning-summary").textContent = positioning.summary || (data.ready ? "正文已准备，可以生成你的核心定位。" : "还没有可用的模型定位，需要先补齐自己的作品正文。");
+  $("creator-positioning-note").textContent = status === "outdated"
+    ? `以下保留此前模型对你作品的理解，尚未分析当前新增样本，不能当作最新定位。${data.ready ? "可在模型设置中点击重新分析。" : "当前还需补读，进度见模型设置中的定位样本。"}`
+    : status === "ready" ? "这份定位来自已读作品正文，是对已采集样本的综合理解，不代表全部历史。"
+      : data.message || "完成模型配置和正文准备后生成定位，再据此寻找相似创作者。";
+  const facets = $("creator-positioning-facets"); facets.replaceChildren();
+  for (const [key, title] of [["identity", "创作者身份"], ["mainline", "内容主线"], ["expression_style", "表达方式"], ["readers", "主要服务谁"], ["distinctive_value", "独特价值"]]) {
+    const item = node("div"); item.append(node("dt", title), node("dd", positioning[key] || (status === "outdated" ? "旧报告未提供，更新后补充" : "等待正文分析"))); facets.append(item);
+  }
+  const published = $("creator-positioning-publication"); published.replaceChildren();
+  const dateRange = publication.earliest_published_at && publication.latest_published_at ? `${publicationTime(publication.earliest_published_at)} — ${publicationTime(publication.latest_published_at)}` : "尚未取得可靠日期";
+  published.append(labeled("定位样本发稿范围", dateRange), labeled("最新发稿时间", publicationTime(publication.latest_published_at)), node("p", `${publication.scope || "定位证据作品"} · ${publication.known_date_count || 0} / ${publication.post_count ?? sources.length} 篇日期已知${publication.unknown_date_count ? `，${publication.unknown_date_count} 篇未知` : ""}。日期按北京时间显示；未知日期不从标题猜测。`, "subtle"));
+  $("creator-positioning-generated").textContent = `报告生成时间：${core?.generated_at ? publicationTime(core.generated_at) : status === "missing" ? "尚未生成" : "未提供"}${core?.model ? ` · 模型：${modelLabel(core.model)}` : ""}。生成时间与发稿时间是两回事。`;
+  $("creator-positioning-evidence-title").textContent = `定位依据：${sources.length} 篇作品与每篇发稿时间`;
+  const evidence = $("creator-positioning-evidence-content"); evidence.replaceChildren();
+  for (const source of sources) {
+    const card = node("article"); const title = node("p"); title.append(sourceLink(source)); card.append(title, labeled("发稿时间", publicationTime(source.published_at), "subtle"));
+    for (const reference of rows(positioning.evidence).filter((item) => item.source_id === source.source_id)) if (reference.quote) card.append(node("blockquote", reference.quote));
+    evidence.append(card);
+  }
+  if (!sources.length) evidence.append(node("p", "尚无这份定位可核验的作品日期记录，旧报告也不会用当前采集数据回填。", "subtle"));
+  const discovery = core?.discovery || {};
+  $("creator-positioning-discovery-message").textContent = discovery.message || "先生成有正文依据的核心定位，再按身份、主线、表达方式和读者需求寻找同行。";
+  const queries = $("creator-positioning-queries"); queries.replaceChildren();
+  for (const query of rows(discovery.queries)) { const row = node("div", "", "sample-row"); row.append(node("strong", query.keyword), node("p", query.reason, "subtle")); queries.append(row); }
+  $("creator-positioning-discover").disabled = discovering || status !== "ready" || discovery.status !== "ready";
 }
 function citations(items, sources) {
   const container = node("div", "", "research-citations");
@@ -112,7 +153,7 @@ function peerCard(peer, sources) {
 function revisionCard(revision, sources, index) {
   const card = node("article", "", "research-work research-revision");
   const source = sources.get(revision.source_id);
-  card.append(node("h4", `最近第 ${index + 1} 篇`), sourceLink(source), node("p", revision.diagnosis));
+  card.append(node("h4", `最近第 ${index + 1} 篇`), sourceLink(source), labeled("发稿时间", publicationTime(source?.published_at), "subtle"), node("p", revision.diagnosis));
   for (const [number, change] of rows(revision.changes).entries()) {
     const action = node("article", "", "suggestion research-change");
     action.append(node("h4", `${number + 1}. ${change.action}`), labeled("为什么改", change.reason));
@@ -133,24 +174,37 @@ function revisionCard(revision, sources, index) {
   card.append(draft);
   return card;
 }
+function clearReport(text) {
+  for (const id of ["research-report", "research-peer-report"]) $(id).replaceChildren(node("p", text, "empty"));
+}
 function renderReport(report, job, currentVersion) {
   const output = $("research-report");
-  output.replaceChildren();
+  const peerOutput = $("research-peer-report");
+  output.replaceChildren(); peerOutput.replaceChildren();
   if (isLegacyReport(report, job, currentVersion)) {
     output.append(node("h3", "旧版报告，需要重新生成"), node("p", "这份报告使用旧版分析约束，不能直接当作当前版本的定位和改稿结果。点击“重新分析”生成新版；查看此页不会重新调用模型。", "muted"));
+    peerOutput.append(node("p", "此前同行判断来自旧版报告，更新核心定位后再核对，不当作当前推荐。", "muted"));
+    return;
+  }
+  if (report.partial === true) {
+    for (const [container, title] of [[peerOutput, "同行比较未通过校验"], [output, "改稿建议未通过校验"]]) {
+      const retry = node("a", "前往模型设置，手动重试分析", "text-link"); retry.href = "#model-settings";
+      container.append(node("h3", title), node("p", "核心定位已单独通过校验并保存在创作档案。本次同行比较与改稿的引用或结果结构未通过校验，暂不展示这些结论。", "muted"), retry, node("p", "重试会再次调用所选模型，可能产生费用；刷新页面不会自动重试。", "subtle"));
+      if (rows(report.limitations).length) container.append(list(report.limitations));
+    }
     return;
   }
   // URLs come only from the server's source manifest, never from model prose.
   const sources = new Map(rows(report.sources).map((source) => [source.source_id, source]));
   const usage = report.usage || job.usage || {};
   const generated = report.generated_at ? new Date(report.generated_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "时间未提供";
-  output.append(node("p", `本次报告：${modelLabel(report.model || job.model || "")} · ${generated}${usage.total_tokens != null ? ` · ${usage.total_tokens} tokens` : ""}`, "subtle"));
+  output.append(node("p", `本次报告：${modelLabel(report.model || job.model || "")} · 报告生成时间：${generated}${usage.total_tokens != null ? ` · ${usage.total_tokens} tokens` : ""}`, "subtle"));
   const ownCount = [...sources.values()].filter((source) => source.role === "own").length;
   output.append(node("p", `依据自己 ${ownCount} 篇、同行 ${sources.size - ownCount} 篇已采集作品的标题和可用正文；不含图片、音视频，也不代表全部历史。切换样本不会改写已有报告。`, "subtle"));
 
   const peers = block("这些同行为什么入选");
   peers.classList.add("research-peers");
-  peers.append(node("p", "先按作品主题召回候选，并确认近 30 天有发布记录；再由模型阅读本次正文，比较创作者身份、表达形式和读者需求。仅有共同话题，不代表定位相近。", "subtle"));
+  peers.append(node("p", "依据正文比较创作者身份、表达形式和读者需求；历史候选未必来自当前检索计划。仅有共同话题，不代表定位相近。", "subtle"));
   const comparable = rows(report.peers).filter((peer) => ["same_position", "writing_reference"].includes(peer.relation));
   const excluded = rows(report.peers).filter((peer) => !comparable.includes(peer));
   if (!comparable.length) peers.append(node("p", "本次尚未找到适合对照的同行；已有候选不等于推荐账号。", "muted"));
@@ -162,22 +216,9 @@ function renderReport(report, job, currentVersion) {
     for (const peer of excluded) rejected.append(peerCard(peer, sources));
     peers.append(rejected);
   }
-  output.append(peers);
+  peerOutput.append(peers);
 
-  const position = block("你的账号定位");
-  position.classList.add("research-positioning");
-  const positioning = report.positioning || {};
-  position.append(node("p", positioning.summary, "research-position-summary"));
-  const facets = node("dl", "", "research-position-facets");
-  for (const [key, title] of [["identity", "创作者身份"], ["readers", "主要服务谁"], ["distinctive_value", "独特价值"], ["mainline", "内容主线"]]) {
-    const item = node("div");
-    item.append(node("dt", title), node("dd", positioning[key] || "证据不足，尚待确认"));
-    facets.append(item);
-  }
-  position.append(facets, evidenceDetails(positioning.evidence, sources, "查看支撑定位的作品证据"));
-  output.append(position);
-
-  const revisions = block("最近两篇，优先改什么");
+  const revisions = node("div", "", "group");
   const latest = rows(report.revisions);
   revisions.append(node("p", `已采集且发布时间可靠的最近 ${latest.length} 篇，每篇最多三条建议。`, "subtle"));
   if (!latest.length) revisions.append(node("p", "尚无可确认发布时间的最近稿件，补充正文和日期后再生成改稿建议。", "muted"));
@@ -202,7 +243,7 @@ function renderReport(report, job, currentVersion) {
   limits.append(list(report.limitations), node("h4", `引用的 ${sources.size} 篇来源作品`));
   for (const source of sources.values()) {
     const row = node("p"); row.append(node("span", `${source.role === "own" ? "自己" : "同行"} · ${source.creator_name || ""} · `), sourceLink(source));
-    row.append(node("small", ` · ${sampleExplanation(source)}`));
+    row.append(node("small", ` · 发稿时间：${publicationTime(source.published_at)} · ${sampleExplanation(source)}`));
     limits.append(row);
   }
   output.append(limits);
@@ -216,6 +257,10 @@ function modelLabel(id) {
 }
 function renderAutomation(automation = research?.automation || settings?.automation) {
   const status = automation?.status || "off";
+  if (status === "complete" && research?.job?.report?.partial === true) {
+    message("automation-status", "核心定位已生成，同行比较与改稿未通过校验，待手动重试。刷新不会自动再次调用模型。");
+    return;
+  }
   const labels = { off: "尚未启用首轮自动分析", waiting_account: "等待连接账号", preparing: "正在准备少量样本", waiting_evidence: "等待正文采集", waiting_model: "等待其他分析完成，之后会自动继续", dispatching: "正在提交首轮分析", running: "模型正在分析", complete: "首轮分析已完成", failed: "自动分析失败，需要手动重试" };
   message("automation-status", `${labels[status] || "正在检查分析进度"}${automation?.message ? `：${automation.message}` : ""}`, status === "failed");
 }
@@ -226,7 +271,7 @@ function updateRunButton() {
   const firstRoundPending = ["waiting_account", "preparing", "waiting_evidence"].includes(automation?.status) && !research?.job;
   $("research-run").hidden = !settings?.configured || firstRoundPending;
   $("research-run").disabled = modelBusy || submitting || waitingModel || running || !research?.ready || !settings?.configured || dirty;
-  $("research-run").textContent = waitingModel ? "等待其他分析完成" : running ? "模型分析进行中" : research?.job?.status === "failed" || automation?.status === "failed" ? "手动重试分析" : "重新分析";
+  $("research-run").textContent = waitingModel ? "等待其他分析完成" : running ? "模型分析进行中" : research?.job?.status === "failed" || research?.job?.report?.partial === true || automation?.status === "failed" ? "手动重试分析" : "重新分析";
   const destination = settings?.settings_saved ? modelLabel(settings.model) : "你明确选择并保存的模型服务";
   $("research-disclosure").textContent = `首轮分析会将所选作品的标题、正文、作者信息、创作方向与历史标题分组摘要（最多 12 组代表标题及数量）发送至 ${destination}，可能产生服务商费用。刷新页面不会重复调用模型；失败后需手动重试。${dirty ? "当前编辑尚未保存。" : ""}`;
 }
@@ -272,6 +317,7 @@ function renderSampling(data) {
 function renderResearch(data) {
   if (currentOwnerId !== undefined && data.owner_id !== undefined && data.owner_id !== currentOwnerId) return;
   research = data;
+  renderCorePositioning(data.core_positioning, data);
   $("research-strategy").value = data.strategy || "representative";
   renderSampling(data);
   message("research-ready", data.message || (data.ready ? "正文准备就绪，可以生成报告。" : "正文资料尚不完整，请先补读。"), !data.ready);
@@ -280,16 +326,16 @@ function renderResearch(data) {
   if (job?.status === "running") message("research-status", `正在使用 ${modelLabel(job.model)} 阅读所选正文，完成后自动展示。请勿重复提交。`);
   else if (job?.status === "failed") message("research-status", `分析失败：${job.error || "服务未提供具体原因"}`, true);
   else if (job?.status === "complete") {
-    let status = isLegacyReport(job.report, job, data.prompt_version) ? "这份缓存报告来自旧版分析，需要手动重新生成新版。" : job.stale ? "当前定位样本或模型设置已更新，下方仍是上次报告，尚未分析新增样本。补读完成后可手动重新分析；选样本身不会付费调用模型。" : "深度报告已生成。结论基于引用作品，受众假设仍需实际反馈验证。";
+    let status = isLegacyReport(job.report, job, data.prompt_version) ? "这份缓存报告来自旧版分析，需要手动重新生成新版。" : job.report?.partial === true ? "核心定位已生成，同行比较与改稿未通过校验，待手动重试。可以先使用已验证的核心定位寻找同行；重试可能产生模型费用，刷新不会自动重试。" : job.stale ? "当前定位样本或模型设置已更新，下方仍是上次报告，尚未分析新增样本。补读完成后可手动重新分析；选样本身不会付费调用模型。" : "深度报告已生成。结论基于引用作品，受众假设仍需实际反馈验证。";
     if (!data.ready) status += " 当前定位正文尚未齐备，请展开‘定位样本、改稿目标与补读进度’补读所选作品。";
     message("research-status", status);
   }
-  const key = job ? `${job.id}:${job.status}:${data.prompt_version || ""}:${job.report?.prompt_version || job.prompt_version || ""}:${Boolean(job.report?.legacy_format)}` : `none:${data.automation?.status || "off"}`;
+  const key = job ? `${job.id}:${job.status}:${data.prompt_version || ""}:${job.report?.prompt_version || job.prompt_version || ""}:${Boolean(job.report?.legacy_format)}:${Boolean(job.report?.partial)}` : `none:${data.automation?.status || "off"}`;
   if (key !== renderedJob) {
     renderedJob = key;
     if (!job) message("research-status", "当前账号与样本尚未生成深度报告。");
     if (job?.status === "complete" && job.report) renderReport(job.report, job, data.prompt_version);
-    else $("research-report").replaceChildren(node("p", job?.status === "running" ? "正在生成新的正文分析报告…" : job?.status === "failed" ? "本次未生成报告，请根据错误处理后再发起。" : "尚未生成深度报告。保存模型配置后将自动开始首轮分析，进度会显示在上方。", "empty"));
+    else clearReport(job?.status === "running" ? "正在生成新的正文分析报告…" : job?.status === "failed" ? "本次未生成报告，请在模型设置中处理错误后重试。" : "尚未生成深度报告。请先完成模型配置与正文准备。");
   }
   updateRunButton();
 }
@@ -367,7 +413,8 @@ async function saveAndStart() {
     const data = await api("model-settings", { ...modelPayload(), auto_analyze: true });
     renderSettings(data);
     const status = data.automation?.status;
-    const outcome = status === "complete" ? "该配置的首轮分析已完成；保存不会重复生成，需要更新时请点击“重新分析”。"
+    const outcome = status === "complete" && research?.job?.report?.partial === true ? "核心定位已生成，其余分析未通过校验；保存不会自动重试，请点击“手动重试分析”。"
+      : status === "complete" ? "该配置的首轮分析已完成；保存不会重复生成，需要更新时请点击“重新分析”。"
       : status === "failed" ? "上一轮分析未完成；保存不会自动重试，请处理报告区的错误后点击“手动重试分析”。"
       : status === "waiting_account" ? "等待连接自己的小红书账号后开始首轮分析。"
       : ["preparing", "waiting_evidence", "waiting_model", "dispatching", "running"].includes(status) ? "首轮流程正在进行，具体进度见报告区，无需重复生成。"
@@ -407,6 +454,20 @@ $("model-catalog").addEventListener("click", () => {
   if (["model-provider", "model-base", "model-key"].every((id) => $(id).reportValidity())) void refreshCatalog();
 });
 $("model-test").addEventListener("click", () => { void testSavedConnection(); });
+$("creator-positioning-discover").addEventListener("click", async () => {
+  const core = research?.core_positioning;
+  if (discovering || core?.status !== "ready" || core.discovery?.status !== "ready") return;
+  const generation = ownerGeneration;
+  discovering = true; renderCorePositioning(core, research);
+  message("creator-positioning-feedback", "正在按当前定位安排同行采集…");
+  try {
+    const result = await api("discover", {});
+    if (generation !== ownerGeneration) return;
+    message("creator-positioning-feedback", result.message || `已安排 ${result.queued || 0} 个采集任务。`);
+    await refreshResearch();
+  } catch (error) { if (generation === ownerGeneration) message("creator-positioning-feedback", errorText(error), true); }
+  finally { if (generation === ownerGeneration) { discovering = false; renderCorePositioning(research?.core_positioning, research || {}); } }
+});
 $("research-refresh").addEventListener("click", () => { void refreshResearch(); });
 $("research-prepare").addEventListener("click", async () => {
   const generation = ownerGeneration;
@@ -439,9 +500,11 @@ $("research-run").addEventListener("click", async () => {
 });
 window.addEventListener("rnc:state", (event) => { currentOwnerId = event.detail?.owner?.creator_id || null; });
 window.addEventListener("rnc:owner-change", () => {
-  ownerGeneration += 1; research = null; renderedJob = ""; submitting = false;
+  ownerGeneration += 1; research = null; renderedJob = ""; submitting = false; discovering = false;
+  renderCorePositioning(null, { message: "账号已切换，正在读取这个账号的定位与发稿时间。" });
+  message("creator-positioning-feedback", "");
   $("research-strategy").disabled = false; $("research-resample").disabled = false; $("research-prepare").disabled = false;
-  $("research-report").replaceChildren(node("p", "账号已切换，正在读取这个账号的样本与报告。", "empty"));
+  clearReport("账号已切换，正在读取这个账号的样本与报告。");
   $("research-sample-list").replaceChildren();
   message("research-coverage", "正在读取当前账号的样本…");
   $("research-revision-targets").replaceChildren(); $("research-title-groups-content").replaceChildren();

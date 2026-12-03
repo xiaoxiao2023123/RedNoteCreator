@@ -86,8 +86,14 @@ def valid_report(posts: list[dict[str, Any]]) -> dict[str, Any]:
             "readers": "希望理解操作过程的读者",
             "distinctive_value": "记录实际验证步骤",
             "mainline": "从问题到验证的个人过程",
+            "expression_style": "以个人经历叙述验证步骤",
             "evidence": evidence(own[0]),
         },
+        "peer_search": [{
+            "keyword": "工具实践 日记",
+            "reason": "寻找以个人经历讲述实践过程的作者",
+            "evidence": evidence(next((post for post in own if post.get("body")), own[0])),
+        }],
         "own_content": [
             {
                 "source_id": post["source_id"],
@@ -335,6 +341,55 @@ def test_valid_schema_requires_exact_quotes_source_ids_and_authors(
             validate_report(changed, posts)
 
 
+def test_search_plan_requires_own_body_evidence(research: ResearchService) -> None:
+    fill_bodies(research)
+    posts = research.pack(research.sample())["posts"]
+    raw = valid_report(posts)
+    own = next(post for post in posts if post["role"] == "own")
+    peer = next(post for post in posts if post["role"] == "peer")
+    for evidence in [
+        {"source_id": peer["source_id"], "quote": peer["body"]},
+        {"source_id": own["source_id"], "quote": own["title"]},
+    ]:
+        changed = deepcopy(raw)
+        changed["peer_search"][0]["evidence"] = [evidence]
+        with pytest.raises(ValueError):
+            validate_report(changed, posts)
+    for plan in ([], raw["peer_search"] * 4):
+        changed = deepcopy(raw)
+        changed["peer_search"] = plan
+        with pytest.raises(ValueError):
+            validate_report(changed, posts)
+
+
+def test_completed_positioning_preserves_publication_evidence(
+    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fill_bodies(research)
+    monkeypatch.setattr(
+        ModelClient, "generate", lambda _self, _prompt, pack: (valid_report(pack["posts"]), {}),
+    )
+    job = wait_job(research, research.start()["id"])
+    assert job["status"] == "complete"
+    report = job["report"]
+    assert report["publication"]["post_count"] == 3
+    assert report["publication"]["latest_published_at"] == "2025-01-03T00:00:00+00:00"
+    assert all(item["published_at"] for item in report["sources"])
+    assert all(item["body_hash"] for item in report["positioning_sources"])
+    core = research.state()["core_positioning"]
+    assert core["status"] == "ready"
+    assert core["discovery"]["queries"][0]["keyword"] == "工具实践 日记"
+    research.creator.ingest({"posts": [{
+        "creator_id": "owner", "note_id": "own2", "title": "AI分类流程",
+        "body": "修改后的正文与报告证据不同。", "detail_read": True,
+    }]})
+    changed = research.state()["core_positioning"]
+    assert changed["status"] == "outdated"
+    assert changed["publication"] == report["publication"]
+    assert changed["positioning"] == report["positioning"]
+    assert changed["discovery"]["queries"] == []
+
+
 def test_prepare_is_idempotent_skips_read_notes_and_uses_only_selected_details(
     research: ResearchService,
 ) -> None:
@@ -513,6 +568,55 @@ def test_invalid_model_quotes_fail_without_persisting_report(
         }
     ]
     assert "模型虚构的句子" not in json.dumps(job, ensure_ascii=False)
+
+
+def test_invalid_peer_quote_keeps_only_independently_verified_positioning(
+    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fill_bodies(research)
+    calls = []
+
+    def generate(
+        _self: ModelClient, _prompt: str, pack: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        calls.append(pack)
+        report = valid_report(pack["posts"])
+        if len(calls) == 1:
+            report["peers"][0]["learn"][0]["evidence"][0]["quote"] = "虚构的同行引文"
+        return report, {}
+
+    monkeypatch.setattr(ModelClient, "generate", generate)
+    first = wait_job(research, research.start()["id"])
+    assert first["status"] == "complete" and first["report"]["partial"] is True
+    assert first["report"]["peers"] == first["report"]["revisions"] == []
+    assert first["validation_errors"][0]["type"] == "quote_mismatch"
+    assert "虚构的同行引文" not in json.dumps(first, ensure_ascii=False)
+    for _ in range(3):
+        assert research.state()["core_positioning"]["status"] == "ready"
+    assert len(calls) == 1  # Reading partial results never buys a second report.
+    retry = wait_job(research, research.start()["id"])
+    assert retry["id"] != first["id"]
+    assert retry["status"] == "complete" and not retry["report"].get("partial")
+    assert retry["report"]["revisions"] and retry["validation_errors"] == []
+
+
+def test_partial_report_never_retains_invalid_positioning(
+    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fill_bodies(research)
+
+    def generate(
+        _self: ModelClient, _prompt: str, pack: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        report = valid_report(pack["posts"])
+        report["own_content"][0]["strength"] = None
+        report["positioning"]["evidence"][0]["quote"] = "虚构的定位引文"
+        return report, {}
+
+    monkeypatch.setattr(ModelClient, "generate", generate)
+    job = wait_job(research, research.start()["id"])
+    assert job["status"] == "failed" and job["report"] is None
+    assert research.state()["core_positioning"]["status"] == "missing"
 
 
 def test_schema_diagnostics_persist_only_safe_paths_and_types(
@@ -861,6 +965,7 @@ def test_filling_one_remaining_peer_slot_never_admits_two_new_accounts(
 ) -> None:
     research.db.conn.execute("DELETE FROM creator_posts WHERE note_id='peer1'")
     research.db.conn.commit()
+    fill_bodies(research)
     research.select("representative")
     existing = research.sample()
     assert [p["creator_id"] for p in existing if p["role"] == "peer"] == ["peer"]

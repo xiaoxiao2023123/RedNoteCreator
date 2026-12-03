@@ -99,9 +99,10 @@ async function main() {
     ], limitations: ["标题规则不等于语义理解，不能代表全部历史。"] };
     delete peerSamples[0].sample_reason; delete peerSamples[0].title_group;
     let recentOwnLimit = 5;
+    const missingCore = { status: "missing", positioning: null, sources: [], publication: {}, discovery: { status: "waiting_positioning", queries: [], message: "先生成核心定位，再寻找同行" } };
     let researchFixture = {
-      prompt_version: "7", strategy: "representative", ready: false, message: "新增定位样本需要补读", job: null, automation: { status: "off", message: "保存配置后开始首轮" },
-      revision_source_ids: ["own:1", "own:2"], title_overview: titleOverview,
+      prompt_version: "8", strategy: "representative", ready: false, message: "新增定位样本需要补读", job: null, automation: { status: "off", message: "保存配置后开始首轮" },
+      core_positioning: missingCore, revision_source_ids: ["own:1", "own:2"], title_overview: titleOverview,
       coverage: { own_posts: 7, own_bodies: 5, own_details: 5, own_required_bodies: 5, peer_posts: 4, peer_bodies: 0, peer_creators: 2 },
       sample: [...ownSamples, ...peerSamples],
     };
@@ -118,7 +119,7 @@ async function main() {
       posts: [performancePost], topics: [{ topic: "实践方法", content_type: "image", post_count: 1, metrics: { views: { median: 300, count: 1 }, collects: { median: 20, count: 1 }, avg_watch_seconds: { median: 9, count: 1 } }, milestones: { "1": { post_count: 1, metrics: { views: { median: 100, count: 1 } } }, "3": { post_count: 0, metrics: {} }, "7": { post_count: 0, metrics: {} } } }],
       account: { observed_post_count: 1, snapshot_days: 2, latest_observed_at: "2026-12-02T08:00:00Z", post_totals: { views: { value: 300, count: 1, as_of: null } }, official_metrics: null, overall_avg_watch_seconds: null },
       advice: [{ kind: "revise", title: "给案例补适用条件", reason: "有收藏，尚不能证明读完", action: "补充输入和限制", validation: "比较第 7 天收藏与具体提问", evidence: [{ ...post, metrics: { collects: 20 } }] }], limitations: ["单篇时长中位数不是账号观众人均"], milestone_basis: "按真实统计截止时间匹配" };
-    const secondPerformancePost = { ...performancePost, note_id: "abcdef0123456789abcdef09", title: "生活主题视频样本", topic: "生活记录", content_type: "video", metrics: { impressions: metric(500), views: metric(40), collects: metric(0), follows: metric(0) }, milestones: { "1": { status: "missing", metrics: {} }, "3": { status: "missing", metrics: {} }, "7": { status: "pending", metrics: {} } } };
+    const secondPerformancePost = { ...performancePost, published_at: "2026-11-24T08:00:00Z", note_id: "abcdef0123456789abcdef09", title: "生活主题视频样本", topic: "生活记录", content_type: "video", metrics: { impressions: metric(500), views: metric(40), collects: metric(0), follows: metric(0) }, milestones: { "1": { status: "missing", metrics: {} }, "3": { status: "missing", metrics: {} }, "7": { status: "pending", metrics: {} } } };
     performancePost.metrics.impressions = metric(1000);
     performancePost.metrics.follows = metric(2, null);
     performanceFixture.posts.push(secondPerformancePost);
@@ -136,6 +137,10 @@ async function main() {
     const publicMetrics = { likes: { known_posts: 2, total: 10, median: 5 }, collects: { known_posts: 0, total: null, median: null }, comments: { known_posts: 2, total: 0, median: 0 } };
     performanceFixture.peer_comparison = { status: "ready", period: { start: "2026-11-02T00:00:00Z", end: "2026-12-02T00:00:00Z", label: "近30天发布样本" }, confirmed: [{ creator_id: "synthetic-peer", display_name: "公开同定位测试", relation: "same_position", reason: "同为个人实践日记", strata: [{ content_type: "image", own: { posts: 2, metrics: publicMetrics }, peer: { posts: 2, metrics: publicMetrics }, own_change: { status: "unknown" }, peer_change: { status: "unknown" } }] }], writing_references: [{ display_name: "写法参考测试", relation: "writing_reference", reason: "身份不同" }], excluded: [{ display_name: "机构候选测试", reason: "定位不同" }], pending: [], limitations: ["公开样本不含同行私密后台；不同观察跨度不能排名"] };
     performanceFixture.peer_comparison.owner_id = state.owner.creator_id;
+    performanceFixture.peer_comparison.confirmed[0].account = {
+      own: { posts: 2, previous_posts: 1, metrics: publicMetrics },
+      peer: { posts: 2, previous_posts: 3, metrics: publicMetrics },
+    };
     performanceFixture.peer_comparison.confirmed[0].strata[0].peer_change = {
       status: "available", from_observed_at: "2026-11-25T08:00:00Z", to_observed_at: "2026-11-28T08:00:00Z", mixed_intervals: true,
       metrics: { likes: { posts: 2, total_delta: 5, median_delta: 2.5 } },
@@ -155,8 +160,8 @@ async function main() {
       { action: "结尾只提一个具体问题", reason: "缩小反馈范围", evidence: [reference], peer_example: null, benefit: "得到可用于下篇的需求", validation: "记录有具体任务的评论" },
     ], title_options: ["实测：让工具处理重复任务", "一次重复任务的工具试验"], opening: "先从一个重复任务开始。", outline: ["输入", "步骤", "结果"], closing: "试着用自己的任务验证。", audience: [{ segment: "希望复现工作流的人", reason: "正文提供任务步骤", validation: "观察评论是否询问输入条件" }], experiment: "下一篇补充版本信息，对照具体提问变化" };
     const reportFixture = {
-      prompt_version: "7", legacy_format: false, title_overview: structuredClone(titleOverview),
-      positioning: { summary: "深度测试：具体任务里的工具实测", identity: "以亲历任务为线索的个人创作者", readers: "寻找真实工作过程的实践者", distinctive_value: "保留尝试与失败条件", mainline: "用工作日记串起工具实践", evidence: [reference] },
+      prompt_version: "8", legacy_format: false, title_overview: structuredClone(titleOverview),
+      positioning: { summary: "深度测试：具体任务里的工具实测", identity: "以亲历任务为线索的个人创作者", readers: "寻找真实工作过程的实践者", distinctive_value: "保留尝试与失败条件", mainline: "用工作日记串起工具实践", expression_style: "第一人称日记，交代尝试与结果", evidence: [reference] },
       own_content: [{ source_id: "own:1", main_point: "工具解决具体任务", structure: "问题—步骤—验证", strength: "案例明确", weakness: "未写失败条件" }],
       peers: [{ creator_id: "peer", relation: "writing_reference", selection_reason: "分步表达适合参考，但机构教程与个人日记的身份和读者诉求不同", selection_evidence: [reference, peerReference], summary: "同行使用分步演示", similarities: ["都谈工具"], differences: ["对方列出输入条件"], learn: [{ action: "在演示前列出输入条件", reason: "帮助读者复现", evidence: [peerReference] }], sources: "未披露原始资料，不能确认" }],
       revisions: [revision, { ...revision, source_id: "own:2", diagnosis: "第二篇只改开头", changes: [{ ...revision.changes[0], action: "开头补一个工作场景", peer_example: null }] }],
@@ -165,6 +170,13 @@ async function main() {
     reportFixture.sources.push(...ownSamples.slice(2).map((sample) => ({ ...sample, role: "own" })), ...peerSamples.slice(2).map((sample) => ({ ...sample, role: "peer" })));
     reportFixture.peers.unshift({ ...reportFixture.peers[0], creator_id: "company", relation: "not_comparable", selection_reason: "机构技术稿与个人日记的身份和表达不同", selection_evidence: [reference, { source_id: "peer:2", quote: "机构技术方法" }] });
     reportFixture.sources.push({ ...post, source_id: "peer:2", creator_name: "机构候选", role: "peer" });
+    const readyCore = {
+      status: "ready", positioning: reportFixture.positioning, generated_at: reportFixture.generated_at, model: reportFixture.model,
+      publication: { scope: "本次定位的七篇证据稿件", post_count: 7, known_date_count: 6, unknown_date_count: 1, earliest_published_at: "2026-10-01T08:00:00Z", latest_published_at: post.published_at },
+      sources: reportFixture.sources.filter((source) => source.role === "own").map((source, index) => ({ source_id: source.source_id, note_id: source.note_id, title: source.title, published_at: index === 6 ? null : index === 5 ? "2026-10-01T08:00:00Z" : source.published_at, body_hash: "fixture" })),
+      discovery: { status: "ready", queries: [{ keyword: "工程师 工作日记", reason: "寻找以亲历工作过程为主线的个人创作者" }, { keyword: "<img src=x> 工具实测", reason: "测试检索词应按纯文本显示" }], message: "按核心定位的身份、表达和读者需求查找" },
+    };
+
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", async (route) => {
       const request = route.request();
@@ -199,6 +211,25 @@ async function main() {
         if (url.pathname.endsWith("/performance")) {
           if (performanceError) return route.fulfill({ status: 503, json: { detail: "测试快照服务暂不可用" } });
           body = fixture.owner?.creator_id === state.owner.creator_id ? performanceFixture : { owner_id: fixture.owner?.creator_id || null, sync: { owner_id: fixture.owner?.creator_id, enabled: true, status: "needs_binding" }, posts: [], topics: [], account: {}, advice: [], limitations: [] };
+          if (body === performanceFixture) {
+            const start = url.searchParams.get('period_start') || '2026-11-24';
+            const end = url.searchParams.get('period_end') || '2026-11-25';
+            const chosen = performanceFixture.posts.filter((p) => p.published_at.slice(0, 10) >= start && p.published_at.slice(0, 10) <= end);
+            const explicit = url.searchParams.has('period_start');
+            const exact = !explicit || (start === '2026-11-24' && end === '2026-11-30');
+            const chosenTotals = Object.fromEntries(['impressions', 'views', 'collects', 'follows'].map((key) => {
+              const known = chosen.filter((p) => p.metrics[key]); return [key, total(known.reduce((sum, p) => sum + p.metrics[key].value, 0), known.length)];
+            }));
+            body = { ...performanceFixture, period_analysis: {
+              mode: explicit ? 'selected' : 'history', period: { start, end }, previous_period: { start: '2026-11-17', end: '2026-11-23' },
+              account_period: explicit ? { start, end } : { start: '2026-11-24', end: '2026-11-30' },
+              account_previous_period: { start: '2026-11-17', end: '2026-11-23' }, latest_account_period: { start: '2026-11-24', end: '2026-11-30' },
+              history_period: { start: '2026-11-24', end: '2026-11-25' }, available_periods: [{ start: '2026-11-24', end: '2026-11-30' }],
+              account: { current: exact ? { observed_at: '2026-12-02T00:00:00Z' } : null, previous: { observed_at: '2026-11-24T00:00:00Z' }, metrics: { views: { current: metric(150), previous: metric(100), delta: 50, relative_change: 0.5 } } },
+              publications: { post_count: chosen.length, previous_post_count: 1, unknown_publication_count: 0, note_ids: chosen.map((p) => p.note_id) },
+              comparison: { ...performanceFixture.comparison, posts: chosen, account: { ...performanceFixture.comparison.account, post_count: chosen.length, totals: chosenTotals } }, topics: performanceFixture.topics, conversion: performanceFixture.conversion,
+            } };
+          }
           if (holdNextPerformance) {
             holdNextPerformance = false;
             notifyPerformanceHeld();
@@ -278,23 +309,41 @@ async function main() {
     });
     await page.goto("http://rnc-test.local/");
     await page.getByText("连接你的小红书账号", { exact: true }).waitFor();
-    assert.equal(await page.locator("#discover").isDisabled(), true);
+    assert.equal(await page.locator("#creator-positioning-discover").isDisabled(), true);
     assert.equal(await page.locator("#data-debug").evaluate((element) => element.open), false);
+    assert.equal(await page.locator("#creator-positioning").isVisible(), true);
+    assert.equal(await page.locator("#sample-controls").evaluate((element) => element.open), false);
+    assert.deepEqual(await page.locator("main > section.panel").evaluateAll((elements) => elements.map((element) => element.id)), ["account", "model-settings", "similar-creators", "recent-revisions", "performance"]);
     await page.locator("#data-debug > summary").click();
+    await page.locator("#peers > summary").click();
     fixture = state;
     await page.getByRole("button", { name: "刷新数据" }).click();
     await page.getByText("测试博主 · 创作档案").waitFor();
-    assert.equal(await page.locator("#discover").isDisabled(), true);
+    assert.equal(await page.locator("#creator-positioning-discover").isDisabled(), true);
     // Existing history opens at account overview; collection is optional and folded.
     await page.locator("#performance-summary").filter({ hasText: "2 篇已保存" }).waitFor();
     assert.equal(await page.locator("#performance-tab-account").getAttribute("aria-selected"), "true");
     assert.equal(await page.locator("#performance-data-settings").evaluate((element) => element.open), false);
-    assert.match(await page.locator("#performance-account-content").textContent(), /历史记录可以直接.*1,500.*340.*同一批稿件/);
+    assert.match(await page.locator("#performance-account-content").textContent(), /账号整体.*本期平台汇总.*150.*100.*\+50.*全部历史作品.*1,500.*340/);
+    assert.equal(await page.locator('#performance-account-content > details').first().evaluate((e) => e.open), false);
+    assert.equal(await page.locator('#performance-period-start').inputValue(), '2026-11-24');
+    assert.equal(await page.locator('#performance-period-end').inputValue(), '2026-11-25');
     assert.match(await page.locator("#performance-account-content").textContent(), /缺少前次记录：1 篇/);
     assert.equal(writes.filter((url) => url.endsWith("/performance-request-sync")).length, 0);
     await page.locator("#performance-tab-posts").click();
     assert.equal(await page.locator("#performance-post-detail").evaluate((element) => element.open), false);
     assert.equal(await page.locator("#performance-comparison-content tbody tr").count(), 2);
+    await page.locator('#performance-period-start').fill('2026-11-25');
+    await page.locator('#performance-period-end').fill('2026-11-25');
+    const appliedPeriod = page.waitForResponse((r) => r.url().includes('period_start=2026-11-25'));
+    await page.getByRole('button', { name: '应用时段', exact: true }).click(); await appliedPeriod;
+    await page.waitForFunction(() => document.querySelectorAll('#performance-comparison-content tbody tr').length === 1);
+    assert.match(await page.locator('#performance-account-content').textContent(), /尚未保存与所选时段完全对应/);
+    const allHistory = page.waitForResponse((r) => r.url().endsWith('/api/creator/performance'));
+    await page.locator('#performance-all-history').click(); await allHistory;
+    await page.waitForFunction(() => document.querySelectorAll('#performance-comparison-content tbody tr').length === 2);
+    const latestPeriod = page.waitForResponse((r) => r.url().includes('period_end=2026-11-30'));
+    await page.getByRole('button', { name: '最新后台周期', exact: true }).click(); await latestPeriod;
     await page.locator("#performance-comparison-format").selectOption("video");
     assert.equal(await page.locator("#performance-comparison-content tbody tr").count(), 1);
     assert.match(await page.locator("#performance-comparison-content").textContent(), /生活主题视频样本/);
@@ -319,11 +368,12 @@ async function main() {
     await page.getByText("主题已保存，主题分组和建议已更新。", { exact: true }).waitFor();
     assert.equal(performancePost.topic, "个人实战");
     await page.locator("#performance-tab-topics").click();
-    assert.match(await page.locator("#performance-topic-content").textContent(), /曝光合计.*贡献.*固定样本变化/);
+    assert.match(await page.locator("#performance-topic-content").textContent(), /曝光合计.*贡献.*辅助证据.*作品计数观察/);
     assert.match(await page.locator("#performance-conversion").textContent(), /哪些主题更容易带来关注/);
     assert.match(await page.locator("#performance-conversion").textContent(), /待核实/);
     assert.match(await page.locator("#performance-conversion").textContent(), /统计截止时间未知/);
     assert.equal((await page.locator("#performance-conversion").textContent()).includes("优先验证方向"), false);
+    await page.locator('#performance-topic-content > details').filter({ hasText: '辅助分析：同稿龄' }).locator('summary').first().click();
     await page.locator("#performance-exposure-band").selectOption("1000_4999");
     assert.match(await page.locator("#performance-conversion").textContent(), /累计稿龄不同，仅描述/);
     await page.locator("#performance-topic-window").selectOption("3");
@@ -402,6 +452,7 @@ async function main() {
     await page.waitForFunction(() => !document.getElementById("refresh").disabled);
     assert.equal(await page.locator("#goal").inputValue(), "尚未保存的新方向");
     // Hold both old-owner snapshots and research while the account changes.
+    researchFixture.core_positioning = readyCore;
     await page.locator("#sample-controls > summary").click();
     const oldResearchHeld = new Promise((resolve) => { notifyResearchHeld = resolve; });
     const oldResearchReleased = new Promise((resolve) => { notifyResearchReleased = resolve; });
@@ -413,7 +464,7 @@ async function main() {
     holdNextPerformance = true;
     await page.locator("#performance-refresh").click();
     await oldPerformanceHeld;
-    researchFixture = { ...researchFixture, message: "新账号的正文状态" };
+    researchFixture = { ...researchFixture, core_positioning: missingCore, message: "新账号的正文状态" };
     const oldStateHeld = new Promise((resolve) => { notifyStateHeld = resolve; });
     const oldStateReleased = new Promise((resolve) => { notifyStateReleased = resolve; });
     holdNextState = true;
@@ -440,6 +491,10 @@ async function main() {
     await page.locator("#research-refresh").click();
     await freshResearch;
     assert.equal(await page.locator("#research-ready").textContent(), "新账号的正文状态");
+    assert.equal(await page.locator("#creator-positioning-status").textContent(), "尚未生成定位");
+    assert.equal(await page.locator("#creator-positioning-queries").textContent(), "");
+    assert.equal(await page.locator("#creator-positioning-evidence-content a").count(), 0);
+    assert.equal(await page.locator("#creator-positioning-discover").isDisabled(), true);
     await page.locator("#sample-controls > summary").click();
     releasePerformance();
     await oldPerformanceReleased;
@@ -549,13 +604,20 @@ async function main() {
     await page.locator("#research-refresh").click();
     await page.getByText("模型分析进行中", { exact: true }).waitFor();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
+    researchFixture.core_positioning = { ...readyCore, status: "outdated", positioning: { ...readyCore.positioning, summary: "历史定位：过去的个人实践记录", expression_style: null }, publication: { post_count: 7, known_date_count: 0, unknown_date_count: 7 }, sources: readyCore.sources.map((source) => ({ ...source, published_at: null })), discovery: { status: "waiting_positioning", queries: [], message: "重新分析核心定位后再寻找同行" } };
     researchFixture.job = { ...researchFixture.job, status: "complete", prompt_version: "6", report: { ...reportFixture, prompt_version: "6", legacy_format: true } };
     await page.locator("#research-refresh").click();
     await page.getByText("旧版报告，需要重新生成", { exact: true }).waitFor();
-    assert.equal(await page.locator(".research-positioning").count(), 0);
+    assert.equal(await page.locator(".research-positioning").count(), 1);
+    assert.equal(await page.locator("#creator-positioning-summary").textContent(), "历史定位：过去的个人实践记录");
+    assert.match(await page.locator("#creator-positioning-note").textContent(), /历史|此前模型/);
+    assert.match(await page.locator("#creator-positioning-facets").textContent(), /旧报告未提供/);
+    assert.match(await page.locator("#creator-positioning-publication").textContent(), /定位样本发稿范围：尚未取得可靠日期.*最新发稿时间：日期未知/);
+    assert.equal(await page.locator("#creator-positioning-discover").isDisabled(), true);
     assert.equal(await page.locator(".research-revision").count(), 0);
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
-    researchFixture.job = { ...researchFixture.job, prompt_version: "7", stale: true, report: reportFixture };
+    researchFixture.core_positioning = readyCore;
+    researchFixture.job = { ...researchFixture.job, prompt_version: "8", stale: true, report: reportFixture };
     researchFixture.automation = { status: "complete", message: "首轮报告完成" };
     await page.locator("#research-refresh").click();
     await page.getByText("深度测试：具体任务里的工具实测", { exact: true }).waitFor();
@@ -572,7 +634,21 @@ async function main() {
     assert.equal(await page.getByRole("heading", { name: "机构候选", exact: true }).isVisible(), false);
     assert.match(await page.locator(".research-peers").textContent(), /尚未找到定位相近的账号/);
     assert.match(await page.locator(".research-revision").first().textContent(), /为什么改.*同行怎么做.*这样做的优势.*预期收益.*如何验证/);
-    assert.ok(await page.evaluate(() => document.querySelector(".research-peers").compareDocumentPosition(document.querySelector(".research-positioning")) & Node.DOCUMENT_POSITION_FOLLOWING));
+    assert.ok(await page.evaluate(() => document.querySelector(".research-positioning").compareDocumentPosition(document.querySelector(".research-peers")) & Node.DOCUMENT_POSITION_FOLLOWING));
+    assert.equal(await page.locator("#account .research-positioning").count(), 1);
+    assert.equal(await page.locator("#similar-creators .research-peers").count(), 1);
+    assert.equal(await page.locator("#recent-revisions .research-revision").count(), 2);
+    assert.match(await page.locator("#creator-positioning-facets").textContent(), /表达方式第一人称日记/);
+    assert.match(await page.locator("#creator-positioning-publication").textContent(), /2026\/10\/1.*2026\/11\/25.*最新发稿时间.*2026\/11\/25.*6 \/ 7 篇日期已知，1 篇未知/);
+    assert.match(await page.locator("#creator-positioning-generated").textContent(), /报告生成时间：2026\/12\/2/);
+    assert.match(await page.locator("#creator-positioning-evidence-content").textContent(), /发稿时间：日期未知/);
+    assert.match(await page.locator("#creator-positioning-queries").textContent(), /工程师 工作日记.*亲历工作过程/);
+    const discoversBefore = writes.filter((url) => url.endsWith("/discover")).length;
+    await page.locator("#creator-positioning-discover").click();
+    await page.locator("#creator-positioning-feedback").filter({ hasText: "已安排两个测试任务" }).waitFor();
+    assert.equal(writes.filter((url) => url.endsWith("/discover")).length, discoversBefore + 1);
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
+    assert.equal(await page.locator("#creator-positioning img, #creator-positioning-queries img").count(), 0);
     await page.locator(".research-revision > details > summary").first().click();
     assert.equal(await page.getByRole("heading", { name: "开头建议稿", exact: true }).count(), 1);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -581,7 +657,28 @@ async function main() {
     assert.equal(await page.locator("#research-report img").count(), 0);
     assert.equal(await page.locator('#research-report a[href*="malicious"]').count(), 0);
     assert.ok(await page.locator('#research-report a[href^="https://www.xiaohongshu.com/"]').count() > 0);
-    await page.locator("#research-report").screenshot({ path: path.join(output, "deep-report-test.png") });
+    await page.locator("#account").screenshot({ path: path.join(output, "core-positioning-test.png") });
+    await page.locator("#recent-revisions").screenshot({ path: path.join(output, "deep-report-test.png") });
+    // A peer citation failure must not hide independently validated core positioning.
+    researchFixture.job = { ...researchFixture.job, id: "partial-report", stale: false, report: { ...reportFixture, partial: true, peers: [], revisions: [], own_content: [], limitations: ["同行引用校验未通过，其余结果等待重试"] } };
+    await page.locator("#research-refresh").click();
+    await page.locator("#research-status").filter({ hasText: "核心定位已生成，同行比较与改稿未通过校验" }).waitFor();
+    assert.match(await page.locator("#automation-status").textContent(), /待手动重试/);
+    assert.equal(await page.locator("#creator-positioning-summary").textContent(), readyCore.positioning.summary);
+    assert.equal(await page.locator("#creator-positioning-discover").isDisabled(), false);
+    assert.equal(await page.locator(".research-revision, .research-peers").count(), 0);
+    for (const id of ["research-peer-report", "research-report"]) {
+      assert.match(await page.locator(`#${id}`).textContent(), /未通过校验.*手动重试分析/);
+      assert.doesNotMatch(await page.locator(`#${id}`).textContent(), /尚未找到|无可确认发布时间/);
+      assert.equal(await page.locator(`#${id} a`).getAttribute("href"), "#model-settings");
+    }
+    assert.equal(await page.locator("#research-run").textContent(), "手动重试分析");
+    assert.equal(await page.locator("#research-run").isDisabled(), false);
+    await page.locator("#research-refresh").click();
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
+    researchFixture.job = { ...researchFixture.job, id: "complete-report-again", report: reportFixture };
+    await page.locator("#research-refresh").click();
+    await page.locator("#research-status").filter({ hasText: "深度报告已生成" }).waitFor();
     // Saving the same configuration accurately reports idempotent complete/failed states.
     saveAutomationStatus = "complete";
     await page.locator("#model-save").click();

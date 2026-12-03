@@ -18,11 +18,11 @@ from rednote_creator.activity import publication_time
 from rednote_creator.analysis import (
     audience,
     compare_peers,
-    discovery_keywords,
     draft_advice,
     profile,
 )
 from rednote_creator.models import CreatorPost, CreatorProfile, Draft, IngestBatch
+from rednote_creator.positioning import build_core_positioning
 
 if TYPE_CHECKING:
     from rednote_creator.database import Database
@@ -347,7 +347,16 @@ class CreatorService:
         }
 
     def state(self) -> dict[str, Any]:
+        # Keep the outer account, core positioning and report in one read snapshot.
+        if self.db.conn.in_transaction:
+            return self._state()
+        with self.db.conn:
+            self.db.conn.execute("BEGIN")
+            return self._state()
+
+    def _state(self) -> dict[str, Any]:
         owner, own, peers, interactions = self._data()
+        core_positioning = build_core_positioning(self)
         tasks = []
         for row in self.db.conn.execute(
             "SELECT t.id,t.type,t.status,t.result_json FROM creator_collection c "
@@ -367,6 +376,8 @@ class CreatorService:
             )
         return {
             "owner": owner,
+            "core_positioning": core_positioning,
+            "discovery_plan": core_positioning["discovery"],
             "posts": own,
             "report": self.report(),
             "coverage": {
@@ -419,11 +430,17 @@ class CreatorService:
             if not owner:
                 return {"queued": 0, "pending": 0, "insufficient": 0,
                         "task_ids": [], "status": "needs_owner"}
+            core = build_core_positioning(self)
+            if core["status"] != "ready":
+                return {"queued": 0, "pending": 0, "insufficient": 0, "task_ids": [],
+                        "status": "waiting_positioning", "message": core["discovery"]["message"]}
             candidates = compare_peers(
                 profile(own), peers,
                 {item["creator_id"]: item for item in self._rows("creator_profiles")},
             )
-            unknown = [peer for peer in candidates if peer["activity"] == "unknown"][:3]
+            excluded = set(core["excluded_peer_ids"])
+            unknown = [peer for peer in candidates if peer["activity"] == "unknown"
+                       and peer["creator_id"] not in excluded][:3]
             now = activity.current_time()
             spent = self.db.conn.execute(
                 "SELECT COUNT(*) FROM xhs_tasks WHERE type='detail' AND created_at>=? "
@@ -520,8 +537,11 @@ class CreatorService:
                 "keywords": [],
                 "message": "先连接自己的小红书主页。",
             }
-        portrait = profile(own)
-        keywords = discovery_keywords(own)
+        core = build_core_positioning(self)
+        plan = core["discovery"]
+        keywords = (
+            [query["keyword"] for query in plan["queries"]] if core["status"] == "ready" else []
+        )
         jobs: list[tuple[str, dict[str, Any]]] = [
             (
                 "creator",
@@ -534,9 +554,10 @@ class CreatorService:
             )
         ]
         jobs.extend(("search", {"keyword": keyword}) for keyword in keywords)
-        comparisons = compare_peers(
-            portrait, peers, {p["creator_id"]: p for p in self._rows("creator_profiles")}
-        )
+        excluded = set(core["excluded_peer_ids"])
+        comparisons = [peer for peer in compare_peers(
+            profile(own), peers, {p["creator_id"]: p for p in self._rows("creator_profiles")}
+        ) if peer["creator_id"] not in excluded] if core["status"] == "ready" else []
         jobs.extend(
             ("creator", {"creator_id": peer["creator_id"], "creator_url": peer["profile_url"]})
             for peer in comparisons[:3]
@@ -564,14 +585,13 @@ class CreatorService:
                     else ("search" if row["type"] == "search" else "peer")
                 )
                 spent[category] += 1
+        budget_exhausted = False
         for task_type, payload in jobs:
             category = (
                 "own"
                 if payload.get("creator_self")
                 else ("search" if task_type == "search" else "peer")
             )
-            if spent[category] >= (1 if category == "own" else 3):
-                continue
             payload["creator_studio"] = True
             payload["creator_owner_id"] = owner["creator_id"]
             key = hashlib.sha256(_json([task_type, payload]).encode()).hexdigest()
@@ -587,6 +607,9 @@ class CreatorService:
                 and (old["queued_at"][:10] == today or old["status"] in {"pending", "in_progress"})
             ):
                 continue
+            if spent[category] >= (1 if category == "own" else 3):
+                budget_exhausted = True
+                continue
             task_id = self.queue.enqueue_with_id(task_type, payload, daily_budget=20)
             if task_id:
                 spent[category] += 1
@@ -595,6 +618,8 @@ class CreatorService:
                     "INSERT OR REPLACE INTO creator_collection VALUES(?,?,?)",
                     (key, task_id, datetime.now(UTC).isoformat()),
                 )
+            else:
+                budget_exhausted = True
         current_statuses = [
             row[0]
             for row in self.db.conn.execute(
@@ -608,7 +633,7 @@ class CreatorService:
             if task_ids
             else (
                 "budget_exhausted"
-                if retry_failed and "failed" in current_statuses
+                if budget_exhausted or (retry_failed and "failed" in current_statuses)
                 else "needs_retry"
                 if "failed" in current_statuses
                 else "pending"
@@ -619,7 +644,14 @@ class CreatorService:
         return {
             "queued": len(task_ids),
             "task_ids": task_ids,
-            "status": status,
+            "status": status if core["status"] == "ready" or status in {
+                "needs_retry", "budget_exhausted",
+            } else "waiting_positioning",
             "keywords": keywords,
-            "message": "采集任务遵循现有间隔；需浏览器扩展在线并已登录小红书。",
+            "budget_exhausted": budget_exhausted,
+            "discovery_plan": plan,
+            "message": plan["message"] if core["status"] != "ready" else (
+                "今日采集额度不足，部分定位检索尚未排队；保留计划，可次日继续。"
+                if budget_exhausted else "采集任务遵循现有间隔；需浏览器扩展在线并已登录小红书。"
+            ),
         }

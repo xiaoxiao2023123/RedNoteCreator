@@ -13,10 +13,16 @@ from typing import Any, Literal
 
 from rednote_creator.activity import peer_activity
 from rednote_creator.llm import ModelClient, ModelError, ModelSettings, SettingsStore
+from rednote_creator.positioning import (
+    build_core_positioning,
+    build_positioning_sources,
+    build_publication,
+)
 from rednote_creator.research_schema import (
     SYSTEM_PROMPT,
     ResearchReport,
     latest_source_ids,
+    validate_positioning,
     validate_report,
     validation_diagnostics,
 )
@@ -30,7 +36,7 @@ from rednote_creator.sampling import (
 )
 from rednote_creator.service import CreatorService
 
-PROMPT_VERSION = "7"
+PROMPT_VERSION = "8"
 
 
 class ResearchBusy(ValueError):
@@ -99,6 +105,7 @@ class ResearchService:
 
     def sample(self) -> list[dict[str, Any]]:
         owner, own, peers, _ = self.creator._data()
+        peers = self._positioning_peers(peers)
         profiles = {p["creator_id"]: p for p in self.creator._rows("creator_profiles")}
         row = self.db.conn.execute(
             "SELECT note_ids_json FROM research_selection WHERE owner_id=?",
@@ -137,6 +144,15 @@ class ResearchService:
                     for i, p in enumerate(combined)]
         return sample_posts(owner, own, peers, profiles, self.strategy())
 
+    def _positioning_peers(
+        self, peers: dict[str, list[dict[str, Any]]],
+    ) -> dict[str, list[dict[str, Any]]]:
+        if build_core_positioning(self.creator)["status"] == "ready":
+            return peers
+        # Bootstrap our own positioning without fetching or waiting on historical candidates.
+        return {creator: readable for creator, posts in peers.items()
+                if (readable := [post for post in posts if _has_body(post)])}
+
     def include_active_peers(self) -> None:
         """Before generation, fill peer slots confirmed by the bounded activity probes."""
         selected = self.sample()
@@ -144,6 +160,7 @@ class ResearchService:
         if len(peer_ids) >= 2:
             return
         owner, own, peers, _ = self.creator._data()
+        peers = self._positioning_peers(peers)
         profiles = {p["creator_id"]: p for p in self.creator._rows("creator_profiles")}
         fresh = sample_posts(owner, own, peers, profiles, self.strategy())
         new_ids = list(dict.fromkeys(
@@ -181,7 +198,9 @@ class ResearchService:
             "revision_scope": "已采集账号历史中真实发布日期最新的最多两篇；未知日期不冒充最新",
             "positioning_scope": "最近五篇正文与按历史标题分组补充的代表作；综合定位，非逐篇罗列",
             "title_overview": title_overview(own, sample),
-            "candidate_selection": "规则召回候选；须阅读正文后确认同定位、写法参照或不可比",
+            "publication": build_publication(sample),
+            "account_publication": build_publication(own),
+            "candidate_selection": "候选可能来自历史召回；须阅读正文后确认同定位、写法参照或不可比",
             "peer_profiles": [{"creator_id": p["creator_id"],
                                "display_name": str(p.get("display_name", ""))[:200],
                                "bio": str(p.get("bio", ""))[:1000]}
@@ -207,8 +226,15 @@ class ResearchService:
         }
 
     def _fingerprint(self, pack: dict[str, Any], settings: ModelSettings) -> str:
+        own_ids = {(post["creator_id"], post["note_id"]) for post in pack["posts"]
+                   if post["role"] == "own"}
+        own_sources = [post for post in self.creator._rows("creator_posts")
+                       if (post["creator_id"], post["note_id"]) in own_ids]
+        # The model still receives at most 5000 characters, but core freshness hashes full text.
+        hashes = {source["note_id"]: source["body_hash"]
+                  for source in build_positioning_sources(own_sources)}
         identity = {"pack": pack, "model": settings.model, "provider": settings.provider,
-                    "base_url": settings.base_url}
+                    "base_url": settings.base_url, "own_body_hashes": hashes}
         return hashlib.sha256(_json(identity).encode()).hexdigest()
 
     def state(self) -> dict[str, Any]:
@@ -275,6 +301,7 @@ class ResearchService:
             "settings_error": settings_error,
             "revision_source_ids": revision_ids, "prompt_version": PROMPT_VERSION,
             "title_overview": title_overview(self.creator._data()[1], sample),
+            "core_positioning": build_core_positioning(self.creator),
             "coverage": {"own_posts": len(own), "own_bodies": own_bodies,
                          "own_required_bodies": required_bodies, "own_details": own_details,
                          "peer_posts": len(peers), "peer_bodies": peer_bodies,
@@ -301,7 +328,10 @@ class ResearchService:
             self.db.conn.execute("BEGIN IMMEDIATE")
             sample = self.sample()
             self._freeze(sample, self.strategy())
+            peers_allowed = build_core_positioning(self.creator)["status"] == "ready"
             for post in sample:
+                if post["role"] == "peer" and not peers_allowed:
+                    continue
                 if post.get("detail_read") or not post.get("url"):
                     continue
                 payload = {
@@ -346,7 +376,8 @@ class ResearchService:
             if not settings.public()["configured"]:
                 raise ValueError("请先配置模型服务")
             if (state["job"] and not state["job"]["stale"]
-                    and state["job"]["status"] in {"running", "complete"}):
+                    and state["job"]["status"] in {"running", "complete"}
+                    and not (state["job"].get("report") or {}).get("partial")):
                 job = dict(state["job"])
                 # Upgrade cached jobs with the identity proven by their matching fingerprint.
                 job.update(owner_id=(self.creator.owner() or {})["creator_id"],
@@ -388,14 +419,36 @@ class ResearchService:
                 report = validate_report(raw, pack["posts"], pack["revision_source_ids"])
             except ValueError as exc:
                 job["validation_errors"] = validation_diagnostics(exc)
-                raise ModelError(
-                    "模型报告结构或原文引用校验未通过，未展示不可靠结论；可手动重试"
-                ) from exc
+                try:
+                    # Independent sections cannot erase a sound account conclusion.
+                    # Still fail closed for invalid core fields or unexpected root data.
+                    if not all(
+                        item["loc"] and item["loc"][0] in {
+                            "own_content", "peers", "revisions", "limitations",
+                        } for item in job["validation_errors"]
+                    ):
+                        raise exc
+                    report = {
+                        **validate_positioning(raw, pack["posts"]),
+                        "partial": True, "own_content": [], "peers": [], "revisions": [],
+                        "latest": None,
+                        "limitations": [
+                            "核心定位与检索计划已独立通过结构和原文引用校验；"
+                            "同行比较与改稿未通过校验，本次不展示，需手动重试。",
+                        ],
+                    }
+                except ValueError as core_exc:
+                    raise ModelError(
+                        "模型报告结构或原文引用校验未通过，未展示不可靠结论；可手动重试"
+                    ) from core_exc
             report.update({
                 "prompt_version": PROMPT_VERSION, "legacy_format": False,
                 "title_overview": pack["title_overview"],
+                "publication": pack["publication"],
+                "positioning_sources": build_positioning_sources(sample),
                 "sources": [{
                     "source_id": post["source_id"], "title": post["title"],
+                    "note_id": post["note_id"], "published_at": post.get("published_at"),
                     "creator_name": post["creator_name"], "role": post["role"],
                     "sample_reason": post.get("sample_reason", "同行正文参考"),
                     "title_group": post.get("title_group", ""),
@@ -424,7 +477,9 @@ class ResearchService:
             if sample and not any(post.get("published_at") for post in sample
                                   if post["role"] == "own"):
                 report["limitations"].append("发布时间未知，仅提供定位研究，不生成冒充最新稿的改稿。")
-            job.update(status="complete", report=report, error="", validation_errors=[])
+            job.update(status="complete", report=report, error="")
+            if not report.get("partial"):
+                job["validation_errors"] = []
         except ModelError as exc:
             job.update(status="failed", error=str(exc))
         except Exception:

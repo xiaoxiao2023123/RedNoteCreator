@@ -11,7 +11,54 @@ const node = (tag, text = '', className = '') => {
 const items = (value) => Array.isArray(value) ? value : [];
 const api = (path, body) => requestJson(`/creator/${path}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
 let owner = null, report = null, epoch = 0, loading = false, bindingDirty = false, editingTopic = false;
-let lastLoaded = 0, seenState = false, writing = false, accountSelectionKey = null, exposureBand = '';
+let lastLoaded = 0, seenState = false, writing = false, exposureBand = '';
+let periodRange = null, periodDirty = false;
+
+function selectedReport() {
+  const analysis = report?.period_analysis;
+  if (!analysis) return report;
+  const ids = new Set(items(analysis.publications?.note_ids));
+  return { ...report, posts: items(report.posts).filter((p) => ids.has(p.note_id)),
+    comparison: analysis.comparison, topics: analysis.topics || [], conversion: analysis.conversion };
+}
+function loadPeriod(range) {
+  if (writing) return;
+  epoch++; loading = false; periodRange = range; periodDirty = false;
+  feedback('');
+  void refresh(true);
+}
+function renderPeriodControls() {
+  let form = $('performance-period-form');
+  if (!form) {
+    form = node('form', '', 'performance-filters'); form.id = 'performance-period-form';
+    for (const [id, text] of [['start', '分析开始日期'], ['end', '分析结束日期']]) {
+      const label = node('label', text); const input = node('input'); input.type = 'date';
+      input.id = `performance-period-${id}`; input.required = true;
+      input.addEventListener('input', () => { periodDirty = true; }); label.append(input); form.append(label);
+    }
+    const apply = node('button', '应用时段'); apply.type = 'submit'; form.append(apply);
+    const latest = node('button', '最新后台周期', 'secondary'); latest.type = 'button';
+    latest.addEventListener('click', () => { const range = report?.period_analysis?.latest_account_period; if (range) loadPeriod(range); }); form.append(latest);
+    const history = node('button', '全部历史', 'secondary'); history.type = 'button'; history.id = 'performance-all-history';
+    history.addEventListener('click', () => loadPeriod(null)); form.append(history);
+    const label = node('label', '已保存账号周期'); const select = node('select'); select.id = 'performance-account-history';
+    select.addEventListener('change', () => { if (select.value) { const [start, end] = select.value.split('/'); loadPeriod({ start, end }); } });
+    label.append(select); form.append(label);
+    form.append(node('p', '默认展示全部历史作品与最新已保存的账号统计周期。应用日期后，作品按发稿日期筛选，账号只展示完全对应的已保存统计周期。', 'subtle'));
+    form.addEventListener('submit', (event) => { event.preventDefault(); loadPeriod({ start: $('performance-period-start').value, end: $('performance-period-end').value }); });
+    $('performance-summary').after(form);
+  }
+  const analysis = report?.period_analysis;
+  if (!periodDirty) {
+    $('performance-period-start').value = analysis?.period?.start || '';
+    $('performance-period-end').value = analysis?.period?.end || '';
+  }
+  const select = $('performance-account-history'); const empty = node('option', '选择已保存周期'); empty.value = '';
+  select.replaceChildren(empty, ...items(analysis?.available_periods).map((p) => { const option = node('option', `${p.start} 至 ${p.end}`); option.value = `${p.start}/${p.end}`; return option; }));
+  select.value = `${analysis?.period?.start}/${analysis?.period?.end}`;
+  for (const field of form.querySelectorAll('input,button,select')) field.disabled = !owner;
+  $('performance-all-history').disabled = !owner || !analysis?.history_period?.start;
+}
 
 function beginWrite() { epoch++; loading = false; writing = true; return epoch; }
 function finishWrite(generation) { if (generation === epoch) writing = false; }
@@ -106,7 +153,7 @@ function renderPost() {
   }
 }
 function renderConversions(target, horizon) {
-  const conversion = report?.conversion || {};
+  const conversion = selectedReport()?.conversion || {};
   const window = ({ latest: 'current', '1': 'd1', '3': 'd3', '7': 'd7' })[horizon];
   const section = node('section', '', 'group performance-conversion'); section.id = 'performance-conversion';
   section.append(node('h3', '哪些主题更容易带来关注'), node('p', '千曝光归因关注 = 平台归因涨粉 ÷ 曝光 × 1000。仅纳入同次采集、截止时间相同的记录；图文与视频分别比较。', 'subtle'));
@@ -169,15 +216,16 @@ function renderChange(change, title) {
 }
 function renderComparison() {
   const topicSelect = $('performance-comparison-topic'); const selectedTopic = topicSelect.value;
-  const allRows = comparisonRows(report);
+  const selected = selectedReport();
+  const allRows = comparisonRows(selected);
   const topics = [...new Set(allRows.map(({ post }) => post.topic).filter(Boolean))];
   const all = node('option', '全部主题'); all.value = '';
   topicSelect.replaceChildren(all, ...topics.map((topic) => { const option = node('option', topic); option.value = topic; return option; }));
   if (topics.includes(selectedTopic)) topicSelect.value = selectedTopic;
   const window = $('performance-comparison-window').value;
-  const rows = comparisonRows(report, { topic: topicSelect.value, contentType: $('performance-comparison-format').value, window });
+  const rows = comparisonRows(selected, { topic: topicSelect.value, contentType: $('performance-comparison-format').value, window });
   const target = $('performance-comparison-content'); target.replaceChildren();
-  target.append(node('p', `${rows.length} 篇符合筛选。${window === 'latest' ? '比较现有累计记录，稿龄不同，只描述贡献，不作公平排名。' : `比较发布后第 ${window} 天的实际记录，缺失值保留；稿龄和截止时间以单篇证据为准。`}`, 'subtle'));
+  target.append(node('p', `${rows.length} 篇${report?.period_analysis?.mode === 'history' ? '已保存作品符合筛选，日期未知的历史作品也保留' : '在所选时段内发布且符合筛选'}。${window === 'latest' ? '展示这些作品的最新累计记录，不是时段内产生的流量；稿龄不同，不作公平排名。' : `比较发布后第 ${window} 天的实际记录，缺失值保留；稿龄和截止时间以单篇证据为准。`}`, 'subtle'));
   if (!rows.length) { target.append(node('p', '当前筛选没有稿件。可调整主题或体裁；无需先做今天的同步。', 'empty')); return; }
   const { wrap, body } = table(['稿件 / 主题 / 体裁', '曝光', '观看', '收藏', '笔记归因关注', '千曝光归因关注', '证据']);
   for (const item of rows) {
@@ -192,23 +240,26 @@ function renderComparison() {
 }
 function renderTopics() {
   const target = $('performance-topic-content'); target.replaceChildren(); const horizon = $('performance-topic-window').value;
-  const groups = items(report?.comparison?.topics);
+  const selected = selectedReport();
+  const groups = items(selected?.comparison?.topics);
   if (horizon === 'latest' && groups.length) {
-    target.append(node('h3', '哪些主题贡献了现有表现'));
+    target.append(node('h3', report?.period_analysis?.mode === 'history' ? '历史主题与作品累计表现' : '这个时段发布了哪些主题，作品表现如何'));
     const { wrap, body } = table(['主题 / 覆盖', '曝光合计 / 贡献', '观看合计 / 贡献', '收藏合计 / 贡献', '笔记归因关注合计 / 贡献']);
     for (const topic of groups) {
-      const row = node('tr'); const name = node('th', topic.topic); name.scope = 'row'; name.append(node('small', `${topic.post_count} 篇 · ${items(topic.content_types).map(contentTypeLabel).join('、')}`)); row.append(name);
+      const row = node('tr'); const name = node('th', topic.topic); name.scope = 'row'; name.append(node('small', `已见 ${topic.post_count} 篇${report?.period_analysis?.mode === 'selected' ? ` · 上期已见 ${topic.previous_post_count ?? '未知'} 篇` : ''} · ${items(topic.content_types).map(contentTypeLabel).join('、')}`)); row.append(name);
       for (const key of ['impressions', 'views', 'collects', 'follows']) {
         const total = topic.totals?.[key]; const cell = node('td', metricValue(key, total?.value));
-        if (total?.share_of_account != null) cell.append(node('small', `占已覆盖账号 ${metricValue('cover_ctr', total.share_of_account)}`));
+        if (total?.share_of_account != null) cell.append(node('small', `占所选作品 ${metricValue('cover_ctr', total.share_of_account)}`));
         cell.append(node('small', totalBasis(total))); row.append(cell);
       }
       body.append(row);
     }
-    target.append(wrap, node('p', '贡献占比以本账号已采集的非私密稿件为分母；累计截止和稿龄不同，不把主题贡献直接解释为内容效果优劣。', 'subtle'));
-    for (const topic of groups) target.append(renderChange(topic.change, `${topic.topic}：固定样本变化`));
+    target.append(wrap, node('p', `${report?.period_analysis?.mode === 'history' ? '全部已保存非私密作品按当前主题分组。' : '先按所选发布时间筛稿，再按主题分组。'}数值仍是各篇最新累计值，不是主题在该时段产生的流量。贡献以所选作品为分母；截止和稿龄不同，不直接解释为内容质量。`, 'subtle'));
+    const changes = node('details', '', 'group'); changes.append(node('summary', '辅助证据：各主题作品的前后观察'));
+    for (const topic of groups) changes.append(renderChange(topic.change, `${topic.topic}：作品计数观察`));
+    target.append(changes);
   }
-  const topics = items(report?.topics);
+  const topics = items(selected?.topics);
   if (topics.length) {
     const typical = horizon === 'latest' ? node('details', '', 'group') : node('section', '', 'group');
     typical.append(node(horizon === 'latest' ? 'summary' : 'h3', '按体裁看典型稿件表现'));
@@ -222,42 +273,50 @@ function renderTopics() {
       body.append(row);
     }
     typical.append(wrap, node('p', '单篇中位数代表一篇典型稿件，不是所有观众的人均表现。', 'subtle')); target.append(typical);
-  } else if (!groups.length) target.append(node('p', '尚无可分组的历史稿件记录。', 'empty'));
-  renderConversions(target, horizon);
+  } else if (!groups.length) target.append(node('p', '所选时段内尚无已保存的发稿记录。可选择全部历史，或调整日期区间。', 'empty'));
+  const conversion = node('details', '', 'group'); conversion.append(node('summary', '辅助分析：同稿龄与相近曝光下的关注转化'));
+  renderConversions(conversion, horizon); target.append(conversion);
 }
 function renderAccount() {
   const target = $('performance-account-content'); target.replaceChildren();
-  const officialAccount = report?.account || {}; const account = report?.comparison?.account;
-  const totals = account?.totals || officialAccount.post_totals || {};
-  target.append(node('h3', '已保存稿件的累计贡献'));
-  target.append(node('p', `${account?.post_count ?? officialAccount.observed_post_count ?? 0} 篇已覆盖稿件 · ${account?.observation_days ?? officialAccount.snapshot_days ?? 0} 个真实观察日 · 最近观察 ${timeLabel(account?.last_observed_at || officialAccount.latest_observed_at)}。历史记录可以直接用于当前分析。`, 'subtle'));
+  const analysis = report?.period_analysis;
+  const officialAccount = report?.account || {};
+  const actual = analysis?.account || { current: officialAccount.official_metrics, previous: null };
+  const current = actual.current, previous = actual.previous;
+  target.append(node('h3', '账号整体：平台统计周期的表现'));
+  const accountPeriod = analysis?.account_period || analysis?.period;
+  const priorPeriod = analysis?.account_previous_period || analysis?.previous_period;
+  if (accountPeriod?.start) target.append(node('p', `账号统计期间 ${accountPeriod.start} 至 ${accountPeriod.end} · 上一等长周期 ${priorPeriod?.start || '未提供'} 至 ${priorPeriod?.end || '未提供'}`, 'subtle'));
+  if (!current) target.append(node('p', '尚未保存与所选时段完全对应的账号后台汇总。可以选择已保存周期，或查看下方这个时段发布作品的表现。稿件累计值不会代替账号周期数据。', 'empty'));
+  else {
+    const { wrap, body } = table(['账号指标', '本期平台汇总', '上一等长周期', '周期差值']);
+    const metrics = actual.metrics || Object.fromEntries(Object.entries(current.metrics || {}).map(([key, value]) => [key, { current: value }]));
+    for (const [key, metric] of Object.entries(metrics)) {
+      const row = node('tr'); const delta = node('td', metric.delta == null ? '暂无可比周期' : `${metric.delta > 0 ? '+' : ''}${metricValue(key, metric.delta)}`);
+      if (metric.relative_change != null) delta.append(node('small', `较上期 ${metric.relative_change > 0 ? '+' : ''}${metricValue('cover_ctr', metric.relative_change)}`));
+      row.append(node('th', METRICS[key]?.[0] || key), metricCell(key, metric.current), metricCell(key, metric.previous, '尚未保存'), delta); body.append(row);
+    }
+    target.append(wrap, node('p', `本期采集 ${timeLabel(current.observed_at)}。${previous ? `上期采集 ${timeLabel(previous.observed_at)}。` : '尚无相邻等长上一周期的完整记录。'}这里使用平台直接给出的周期值，不相加重叠的滚动周期。`, 'subtle'));
+  }
+  const selected = selectedReport(); const account = selected?.comparison?.account || {};
+  const publications = analysis?.publications;
+  target.append(node('h3', analysis?.mode === 'history' ? '全部历史作品的累计表现' : '所选时段发布作品的累计表现', 'group'));
+  if (analysis?.period?.start) target.append(node('p', `已知作品发稿范围 ${analysis.period.start} 至 ${analysis.period.end}。`, 'subtle'));
+  target.append(node('p', `已见 ${publications?.post_count ?? account.post_count ?? 0} 篇。${analysis?.mode === 'selected' ? `上一等长时段已见 ${publications?.previous_post_count ?? '未知'} 篇。` : ''}${publications?.unknown_publication_count ? `${publications.unknown_publication_count} 篇发布日期未知，${analysis?.mode === 'history' ? '保留在历史概览' : '未计入时段'}。` : ''}这是已保存范围，不代表完整发稿量。`, 'subtle'));
   const overview = node('div', '', 'metrics performance-overview');
   for (const key of ['impressions', 'views', 'collects', 'follows']) {
-    const metric = node('div', '', 'metric'); metric.append(node('strong', metricValue(key, totals[key]?.value)), node('span', `${METRICS[key][0]}合计`), node('small', `${totals[key]?.count || 0} 篇有记录`)); overview.append(metric);
+    const total = account.totals?.[key]; const metric = node('div', '', 'metric');
+    metric.append(node('strong', metricValue(key, total?.value)), node('span', `作品累计${METRICS[key][0]}`), node('small', totalBasis(total))); overview.append(metric);
   }
-  target.append(overview, node('p', `这是已覆盖稿件的累计贡献，不是账号全量、去重访客或固定期间新增；笔记归因关注合计不等于账号净增。已排除 ${account?.private_posts_excluded ?? officialAccount.private_posts_excluded ?? 0} 篇仅自己可见稿件。`, 'subtle'));
-  const totalDetails = node('details', '', 'group'); totalDetails.append(node('summary', '查看全部合计与统计截止'));
-  const { wrap, body } = table(['指标', '已覆盖稿件合计', '样本与截止时间']);
+  target.append(overview, node('p', '数值是这些作品各自最新累计值，不是账号统计期间内发生的流量或互动。归因关注合计不等于账号净增。主题页可看各类内容的贡献，稿件页可横向比较作品。', 'subtle'));
+  const all = report?.comparison?.account;
+  const historic = node('details', '', 'group'); historic.append(node('summary', `全部已保存稿件的累计总和与观察证据（${all?.post_count ?? officialAccount.observed_post_count ?? 0} 篇）`));
+  const totals = all?.totals || officialAccount.post_totals || {};
+  const { wrap, body } = table(['指标', '已保存稿件累计总和', '覆盖与截止时间']);
   for (const [key, total] of Object.entries(totals)) { const row = node('tr'); row.append(node('th', METRICS[key]?.[0] || key), node('td', metricValue(key, total.value)), node('td', totalBasis(total))); body.append(row); }
-  totalDetails.append(wrap); target.append(totalDetails, renderChange(account?.change, '同一批稿件的前后变化'));
-
-  target.append(node('h3', '平台账号后台独立汇总', 'group'));
-  if (!officialAccount.official_metrics) target.append(node('p', '尚未取得独立的账号后台汇总。上方已有稿件合计可以继续分析，不能代替账号净增关注或去重观众数。', 'empty'));
-  else {
-    const history = items(officialAccount.official_history);
-    const official = history.find((item) => item.observed_at === accountSelectionKey) || officialAccount.official_metrics;
-    if (history.length > 1) {
-      const label = node('label', '查看账号历史汇总'); const select = node('select'); select.id = 'performance-account-history';
-      for (const item of [...history].reverse()) { const option = node('option', `${timeLabel(item.observed_at)} 采集 · ${timeLabel(item.period_start)} 至 ${timeLabel(item.period_end)}`); option.value = item.observed_at; select.append(option); }
-      select.value = official.observed_at;
-      select.addEventListener('change', () => { accountSelectionKey = select.value; renderAccount(); }); label.append(select); target.append(label);
-    }
-    target.append(node('p', `采集 ${timeLabel(official.observed_at)}（北京时间） · 统计区间 ${timeLabel(official.period_start)} 至 ${timeLabel(official.period_end)}`, 'subtle'));
-    const { wrap, body } = table(['账号指标', '平台汇总']);
-    for (const [key, metric] of Object.entries(official.metrics || {})) { const row = node('tr'); row.append(node('th', METRICS[key]?.[0] || key), metricCell(key, metric)); body.append(row); }
-    target.append(wrap, node('p', '平台账号汇总可能采用重叠的滚动周期，请按各条统计区间查看，不要相加。', 'subtle'));
-  }
-  target.append(node('p', '账号整体人均观看时长不平均各篇时长；没有匹配分母、统计期间和跨稿去重口径时保持未知。', 'subtle'));
+  historic.append(wrap, node('p', `排除 ${all?.private_posts_excluded ?? officialAccount.private_posts_excluded ?? 0} 篇私密作品。稿龄和截止时间不齐，累计总和不等于所选时段指标。`, 'subtle'));
+  const observed = node('details', '', 'group'); observed.append(node('summary', '辅助证据：已保存作品的前后观察'), renderChange(all?.change, '可核对的作品计数变化'));
+  historic.append(observed); target.append(historic, node('p', '账号整体人均观看时长不平均各篇时长；没有匹配分母、统计期间和跨稿去重口径时保持未知。', 'subtle'));
 }
 function publicMetricCell(metric) {
   const cell = node('td', metricValue('likes', metric?.total));
@@ -283,18 +342,32 @@ function renderPeerComparison() {
   if (!confirmed.length) target.append(node('p', '本次尚无经当前账号报告确认的同定位同行。写法参考与未验证候选不进入表现比较；已有自己的数据仍可复盘。', 'empty'));
   for (const peer of confirmed) {
     const card = node('article', '', 'research-work'); card.append(node('h3', peer.display_name || peer.creator_id), node('span', '定位相近 · 公开样本对照', 'chip'), node('p', peer.reason));
+    if (peer.account) {
+      const overview = table(['账号', report?.period_analysis?.mode === 'selected' ? '本期 / 上期已见发稿' : '已见公开发稿', '公开点赞累计', '公开收藏累计', '公开评论累计']);
+      for (const [key, label] of [['own', '自己'], ['peer', peer.display_name || '同行']]) {
+        const sample = peer.account[key] || {}; const row = node('tr');
+        const count = node('td', `${sample.posts ?? 0} 篇${report?.period_analysis?.mode === 'selected' ? ` / ${sample.previous_posts ?? '未知'} 篇` : ''}`);
+        count.append(node('small', `已见发布时间 ${timeLabel(sample.first_published_at)} 至 ${timeLabel(sample.last_published_at)}`));
+        row.append(node('th', label), count);
+        for (const metric of ['likes', 'collects', 'comments']) row.append(publicMetricCell(sample.metrics?.[metric]));
+        overview.body.append(row);
+      }
+      card.append(overview.wrap, node('p', '账号对照覆盖各自已见的公开作品，可能混合不同体裁；累计互动不是本期新增互动。上期发稿量使用相邻等长发布时间区间，两个时段的采集覆盖可能不同。', 'subtle'));
+    }
     if (peer.sample_note) card.append(node('p', peer.sample_note, 'subtle'));
     if (!items(peer.strata).length) card.append(node('p', '尚无双方同体裁、同发布区间的公开样本，不硬凑比较。', 'empty'));
+    const strata = node('details', '', 'group'); strata.append(node('summary', '按体裁对照与作品观察证据'));
     for (const stratum of items(peer.strata)) {
-      card.append(node('h4', `${contentTypeLabel(stratum.content_type)} · 同发布区间`));
+      strata.append(node('h4', `${contentTypeLabel(stratum.content_type)} · 同发布区间`));
       const { wrap, body } = table(['账号 / 已见稿件', '公开点赞合计', '公开收藏合计', '公开评论合计']);
       for (const [key, label] of [['own', '自己'], ['peer', peer.display_name || '同行']]) {
         const sample = stratum[key] || {}; const row = node('tr'); const name = node('th', label); name.scope = 'row'; name.append(node('small', `${sample.posts || 0} 篇已见作品`)); row.append(name);
         for (const metric of ['likes', 'collects', 'comments']) row.append(publicMetricCell(sample.metrics?.[metric])); body.append(row);
       }
-      card.append(wrap);
-      const changes = node('details', '', 'group'); changes.append(node('summary', '查看公开计数的两次观察变化'), publicChange(stratum.own_change, '自己'), publicChange(stratum.peer_change, peer.display_name || '同行')); card.append(changes);
+      strata.append(wrap);
+      const changes = node('details', '', 'group'); changes.append(node('summary', '查看公开计数的两次观察变化'), publicChange(stratum.own_change, '自己'), publicChange(stratum.peer_change, peer.display_name || '同行')); strata.append(changes);
     }
+    if (items(peer.strata).length) card.append(strata);
     target.append(card);
   }
   for (const [key, title] of [['writing_references', '仅作写法参考'], ['pending', '待验证候选'], ['excluded', '不宜比较的候选']]) {
@@ -303,7 +376,9 @@ function renderPeerComparison() {
     for (const peer of peers) detail.append(node('p', `${peer.display_name || peer.creator_id}：${peer.reason || '尚未获得本账号当前报告的同定位判断。'}`)); target.append(detail);
   }
   target.append(node('p', '公开互动受到稿龄、样本覆盖和推荐流量影响，不代表账号完整表现，也不形成质量排名。', 'subtle'));
-  for (const limitation of items(comparison.limitations)) target.append(node('p', limitation, 'subtle'));
+  const limitations = node('details', '', 'group'); limitations.append(node('summary', '公开数据覆盖与观察口径'));
+  for (const limitation of items(comparison.limitations)) limitations.append(node('p', limitation, 'subtle'));
+  target.append(limitations);
 }
 function render(data) {
   report = data; const sync = data.sync || {}; const posts = items(data.posts);
@@ -318,7 +393,7 @@ function render(data) {
   $('performance-post-select').replaceChildren(...posts.map((post) => { const option = node('option', post.title || post.note_id); option.value = post.note_id; return option; }));
   if (posts.some((post) => post.note_id === selected)) $('performance-post-select').value = selected;
   if (!posts.length) { const option = node('option', '等待后台数据'); option.value = ''; $('performance-post-select').append(option); }
-  $('performance-summary').textContent = coverageLabel(posts);
+  $('performance-summary').textContent = coverageLabel(posts); renderPeriodControls();
   if (!editingTopic) renderPost(); renderComparison(); renderTopics(); renderAccount(); renderPeerComparison(); renderAdvice(data.advice, $('performance-advice'));
   $('performance-limitations').replaceChildren(...items(data.limitations).map((text) => node('p', text, 'subtle')));
   if (data.comparison?.basis) $('performance-limitations').prepend(node('p', data.comparison.basis, 'subtle'));
@@ -328,7 +403,8 @@ async function refresh(force = false) {
   if (!owner || loading || writing || (!force && Date.now() - lastLoaded < 15000)) return;
   loading = true; const generation = epoch; const identity = owner.creator_id;
   try {
-    const data = await api('performance');
+    const query = periodRange ? `?${new URLSearchParams({ period_start: periodRange.start, period_end: periodRange.end })}` : '';
+    const data = await api(`performance${query}`);
     if (generation !== epoch || data.owner_id !== identity || (data.peer_comparison?.owner_id != null && data.peer_comparison.owner_id !== identity)) return;
     lastLoaded = Date.now(); render(data);
   } catch (error) { if (generation === epoch) feedback(failure(error), true); }
@@ -383,7 +459,7 @@ window.addEventListener('rnc:state', (event) => {
   const current = event.detail?.owner || null;
   if (!seenState || current?.creator_id !== owner?.creator_id) {
     seenState = true;
-    epoch++; loading = false; writing = false; accountSelectionKey = null; exposureBand = ''; lastLoaded = 0; bindingDirty = false; editingTopic = false; report = null; owner = current;
+    epoch++; loading = false; writing = false; periodRange = null; periodDirty = false; exposureBand = ''; lastLoaded = 0; bindingDirty = false; editingTopic = false; report = null; owner = current;
     feedback(''); $('performance-binding-confirm').checked = false;
     $('performance-comparison-topic').value = ''; $('performance-comparison-format').value = ''; $('performance-comparison-window').value = 'latest';
     $('performance-topic-window').value = 'latest'; $('performance-post-detail').open = false; changeView('account');

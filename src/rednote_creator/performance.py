@@ -6,7 +6,7 @@ import json
 import re
 import threading
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from statistics import median
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from rednote_creator.performance_comparison import build_comparison
 from rednote_creator.performance_conversion import build_conversion
 from rednote_creator.performance_models import SettingsInput, SnapshotBatch, SyncResult
+from rednote_creator.performance_periods import build_period_analysis
 
 if TYPE_CHECKING:
     from rednote_creator.service import CreatorService
@@ -58,6 +59,47 @@ def summarize_metrics(posts: list[dict[str, Any]], key: str = "metrics") -> dict
         metric: {"median": median(items), "count": len(items)}
         for metric, items in sorted(values.items())
     }
+
+
+def summarize_topics(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for post in posts:
+        if post["visibility"] != "private":
+            groups[post["topic"], post["content_type"]].append(post)
+    topics = []
+    for (topic, kind), members in groups.items():
+        top = max(members, key=lambda p: p["metrics"].get("collects", {}).get("value", 0))
+        total = sum(p["metrics"].get("collects", {}).get("value", 0) for p in members)
+        milestones = {}
+        for day in MILESTONES:
+            cohort = [
+                p["milestones"][str(day)]
+                for p in members
+                if p["milestones"][str(day)]["metrics"]
+            ]
+            milestones[str(day)] = {
+                "post_count": len(cohort),
+                "metrics": summarize_metrics(cohort),
+            }
+        topics.append(
+            {
+                "topic": topic,
+                "content_type": kind,
+                "post_count": len(members),
+                "metrics": summarize_metrics(members),
+                "milestones": milestones,
+                "top_post_share": {
+                    "metric": "collects",
+                    "share": top["metrics"]["collects"]["value"] / total,
+                    "note_id": top["note_id"],
+                }
+                if total
+                else None,
+                "classification": "标题规则初分，可手动修正；图文与视频分开",
+                "note_ids": [p["note_id"] for p in members],
+            }
+        )
+    return topics
 
 
 class PerformanceService:
@@ -649,7 +691,8 @@ class PerformanceService:
                 },
             )
 
-    def report(self) -> dict[str, Any]:
+    def report(self, period_start: date | None = None,
+               period_end: date | None = None) -> dict[str, Any]:
         owner = self.service.owner()
         if not owner:
             return {
@@ -663,6 +706,7 @@ class PerformanceService:
                 "milestone_basis": MILESTONE_BASIS,
                 "conversion": build_conversion([], {}, current_time()),
                 "comparison": build_comparison([], {}),
+                "period_analysis": build_period_analysis([], {}, [], period_start, period_end),
             }
         identity = owner["creator_id"]
         histories: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -700,43 +744,7 @@ class PerformanceService:
             key=lambda p: parse(p["published_at"]) or datetime.min.replace(tzinfo=UTC),
             reverse=True,
         )
-        groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-        for post in posts:
-            if post["visibility"] != "private":
-                groups[post["topic"], post["content_type"]].append(post)
-        topics = []
-        for (topic, kind), members in groups.items():
-            top = max(members, key=lambda p: p["metrics"].get("collects", {}).get("value", 0))
-            total = sum(p["metrics"].get("collects", {}).get("value", 0) for p in members)
-            milestones = {}
-            for day in MILESTONES:
-                cohort = [
-                    p["milestones"][str(day)]
-                    for p in members
-                    if p["milestones"][str(day)]["metrics"]
-                ]
-                milestones[str(day)] = {
-                    "post_count": len(cohort),
-                    "metrics": summarize_metrics(cohort),
-                }
-            topics.append(
-                {
-                    "topic": topic,
-                    "content_type": kind,
-                    "post_count": len(members),
-                    "metrics": summarize_metrics(members),
-                    "milestones": milestones,
-                    "top_post_share": {
-                        "metric": "collects",
-                        "share": top["metrics"]["collects"]["value"] / total,
-                        "note_id": top["note_id"],
-                    }
-                    if total
-                    else None,
-                    "classification": "标题规则初分，可手动修正；图文与视频分开",
-                    "note_ids": [p["note_id"] for p in members],
-                }
-            )
+        topics = summarize_topics(posts)
         totals: dict[str, Any] = {}
         # Cumulative post event counts are not account-period totals or distinct viewers.
         for key in ("views", "impressions", "likes", "comments", "collects", "shares"):
@@ -773,6 +781,13 @@ class PerformanceService:
             "private_posts_excluded": sum(p["visibility"] == "private" for p in posts),
         }
         conversion = build_conversion(posts, histories, current_time())
+        period_analysis = build_period_analysis(
+            posts, histories, account_history, period_start, period_end)
+        selected_ids = set(period_analysis["publications"]["note_ids"])
+        selected_posts = [p for p in posts if p["note_id"] in selected_ids]
+        period_analysis["topics"] = summarize_topics(selected_posts)
+        period_analysis["conversion"] = build_conversion(
+            selected_posts, histories, current_time())
         self._benchmark_advice(posts)
         recent = [p for p in posts if p["visibility"] != "private" and p["published_at"]][:2]
         recent_ids = {p["note_id"] for p in recent}
@@ -797,4 +812,5 @@ class PerformanceService:
             "milestone_basis": MILESTONE_BASIS,
             "conversion": conversion,
             "comparison": build_comparison(posts, histories),
+            "period_analysis": period_analysis,
         }

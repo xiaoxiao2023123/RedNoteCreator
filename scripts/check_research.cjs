@@ -12,10 +12,10 @@ const assert = require("node:assert/strict");
   assert.deepEqual(modelRequest({ ...defaults, api_key: " " }), defaults);
   assert.equal(isLegacyReport({ latest: { source_id: "S1" } }), true);
   assert.equal(isLegacyReport({ prompt_version: "6", revisions: [] }), true);
-  assert.equal(isLegacyReport({ prompt_version: "4", revisions: [] }, { prompt_version: "7" }), true);
-  assert.equal(isLegacyReport({ prompt_version: "7", legacy_format: true }), true);
-  assert.equal(isLegacyReport({ prompt_version: "7", revisions: [] }), false);
-  assert.equal(isLegacyReport({ revisions: [] }, { prompt_version: "7" }), false);
+  assert.equal(isLegacyReport({ prompt_version: "4", revisions: [] }, { prompt_version: "8" }), true);
+  assert.equal(isLegacyReport({ prompt_version: "8", legacy_format: true }), true);
+  assert.equal(isLegacyReport({ prompt_version: "8", revisions: [] }), false);
+  assert.equal(isLegacyReport({ revisions: [] }, { prompt_version: "8" }), false);
   assert.equal(isLegacyReport({ prompt_version: "7" }, {}, "8"), true);
   assert.equal(isLegacyReport({ prompt_version: "8" }, {}, "8"), false);
   // Exercise the actual top-level state handlers with deferred responses, without a browser.
@@ -87,5 +87,85 @@ const assert = require("node:assert/strict");
   rejectDraft(new Error("旧账号请求失败"));
   await draftRead;
   assert.equal(draftRenders.length, 1);
-  console.log("Research logic passed: explicit model selection, model-operation recovery, report versions and stale account responses.");
+  // Core positioning is independently rendered, even when the latest report is legacy.
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/rednote_creator/web/index.html"), "utf8");
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  const sectionIds = [...html.matchAll(/^    <section class="panel" id="([^"]+)"/gm)].map((match) => match[1]);
+  assert.deepEqual(sectionIds.slice(0, 5), ["account", "model-settings", "similar-creators", "recent-revisions", "performance"]);
+  assert.equal(ids.filter((id) => id === "creator-positioning").length, 1);
+  assert.equal(ids.includes("discover"), false);
+  const element = (tag = "div", text = "") => ({
+    tag, children: [], _text: String(text ?? ""), disabled: false,
+    set textContent(value) { this._text = String(value ?? ""); this.children = []; },
+    get textContent() { return this._text + this.children.map((child) => child.textContent).join(""); },
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this._text = ""; this.children = children; },
+  });
+  const positioningElements = new Map();
+  const positioningContext = {
+    $: (id) => { if (!positioningElements.has(id)) positioningElements.set(id, element()); return positioningElements.get(id); },
+    rows: (items) => Array.isArray(items) ? items : [], node: element,
+    labeled: (label, value) => element("p", `${label}：${value}`),
+    sourceLink: (value) => element("span", value.title), modelLabel: (value) => value, discovering: false,
+  };
+  require("node:vm").runInNewContext(researchSource.slice(researchSource.indexOf("function publicationTime("), researchSource.indexOf("function citations(")), positioningContext);
+  const renderCore = positioningContext.renderCorePositioning;
+  renderCore(null, { message: "需要补正文" });
+  assert.equal(positioningContext.$("creator-positioning-status").textContent, "尚未生成定位");
+  assert.equal(positioningContext.$("creator-positioning-discover").disabled, true);
+  assert.match(positioningContext.$("creator-positioning-note").textContent, /需要补正文/);
+  const core = {
+    status: "outdated", positioning: { summary: "历史日记定位", identity: "个人创作者" },
+    publication: { post_count: 1, known_date_count: 0, unknown_date_count: 1 },
+    sources: [{ source_id: "own:1", title: "旧版依据", published_at: null }],
+    generated_at: "2026-12-02T04:00:00Z", discovery: { status: "waiting_positioning", queries: [] },
+  };
+  renderCore(core, { ready: false, sample: [{ published_at: "2026-11-25T08:00:00Z" }] });
+  assert.equal(positioningContext.$("creator-positioning-summary").textContent, "历史日记定位");
+  assert.match(positioningContext.$("creator-positioning-facets").textContent, /旧报告未提供/);
+  assert.match(positioningContext.$("creator-positioning-evidence-content").textContent, /发稿时间：日期未知/);
+  assert.doesNotMatch(positioningContext.$("creator-positioning-publication").textContent, /11[\/-]25/);
+  core.status = "ready"; core.positioning.expression_style = "第一人称日记";
+  core.publication.earliest_published_at = "2026-11-01T08:00:00Z";
+  core.publication.latest_published_at = "2026-11-25T08:00:00Z";
+  core.discovery = { status: "ready", queries: [{ keyword: "工程师日记", reason: "匹配表达方式" }] };
+  renderCore(core);
+  assert.equal(positioningContext.$("creator-positioning-discover").disabled, false);
+  assert.match(positioningContext.$("creator-positioning-facets").textContent, /表达方式第一人称日记/);
+  assert.match(positioningContext.$("creator-positioning-generated").textContent, /报告生成时间：2026\/12\/2/);
+  assert.match(positioningContext.$("creator-positioning-publication").textContent, /最新发稿时间：2026\/11\/25/);
+  assert.equal(positioningContext.$("creator-positioning-queries").textContent, "工程师日记匹配表达方式");
+  positioningContext.discovering = true; renderCore(core);
+  assert.equal(positioningContext.$("creator-positioning-discover").disabled, true);
+  renderCore(null, { message: "已切换账号" });
+  assert.equal(positioningContext.$("creator-positioning-queries").textContent, "");
+  assert.doesNotMatch(positioningContext.$("creator-positioning-evidence-content").textContent, /旧版依据/);
+  assert.equal(positioningContext.publicationTime("invalid-date"), "日期未知");
+  assert.equal(positioningContext.publicationTime("2026-11-25"), "2026-11-25");
+  // Partial results preserve core positioning while withholding unvalidated peer/revision output.
+  const partialElements = new Map();
+  const partialContext = {
+    $: (id) => { if (!partialElements.has(id)) partialElements.set(id, element()); return partialElements.get(id); },
+    rows: positioningContext.rows, node: element, isLegacyReport,
+    list: (items) => element("ul", items.join(" ")),
+  };
+  require("node:vm").runInNewContext(researchSource.slice(researchSource.indexOf("function renderReport("), researchSource.indexOf("function modelLabel(")), partialContext);
+  partialContext.renderReport({ prompt_version: "8", partial: true, peers: [], revisions: [], limitations: ["同行引用需要重新生成后校验"] }, { status: "complete" }, "8");
+  for (const id of ["research-peer-report", "research-report"]) {
+    const output = partialContext.$(id);
+    assert.match(output.textContent, /未通过校验.*核心定位已单独通过校验/);
+    assert.match(output.textContent, /手动重试分析.*刷新页面不会自动重试/);
+    assert.doesNotMatch(output.textContent, /尚未找到|无可确认发布时间|深度报告已生成/);
+    assert.equal(output.children.find((child) => child.tag === "a").href, "#model-settings");
+  }
+  const partialRun = { ...partialContext, research: { ready: true, automation: { status: "complete" }, job: { status: "complete", report: { partial: true } } }, settings: { configured: true }, modelBusy: false, submitting: false, dirty: false,
+    message: (id, text) => { partialContext.$(id).textContent = text; }, modelLabel: (id) => id,
+  };
+  require("node:vm").runInNewContext(researchSource.slice(researchSource.indexOf("function renderAutomation("), researchSource.indexOf("function titleOverviewContent(")), partialRun);
+  partialRun.renderAutomation(); partialRun.updateRunButton();
+  assert.match(partialContext.$("automation-status").textContent, /核心定位已生成.*待手动重试/);
+  assert.equal(partialContext.$("research-run").textContent, "手动重试分析");
+  assert.equal(partialContext.$("research-run").disabled, false);
+  console.log("Research logic passed: explicit model selection, model-operation recovery, report versions, five-part layout, dated positioning, partial validation results and stale account responses.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

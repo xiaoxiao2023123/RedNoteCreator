@@ -13,8 +13,9 @@
   <main>
     <div class="intro"><div><p class="eyebrow">从你的作品出发</p><h1>找到你的风格，写好下一篇。</h1><p class="muted">连接历史作品，对照同类博主，让每个创作建议都有依据。</p></div><span id="connection" class="pill">正在连接…</span></div>
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <nav class="section-nav" aria-label="工作台章节"><a href="#account">01 创作档案</a><a href="#model-settings">02 模型设置</a><a href="#similar-creators">03 相似账号</a><a href="#recent-revisions">04 最近两篇改稿</a><a href="#performance">05 账号数据对比</a></nav>
     <section class="panel" id="account">
-      <div class="section-heading"><div><p class="eyebrow">01 · 连接与积累</p><h2 id="account-title">连接你的小红书账号</h2></div><a href="https://www.xiaohongshu.com" target="_blank" rel="noopener noreferrer" class="text-link">打开小红书 ↗</a></div>
+      <div class="section-heading"><div><p class="eyebrow">01 · 创作档案</p><h2 id="account-title">连接你的小红书账号</h2></div><a href="https://www.xiaohongshu.com" target="_blank" rel="noopener noreferrer" class="text-link">打开小红书 ↗</a></div>
       <p class="muted">在安装了插件的浏览器中登录小红书，打开自己的主页并浏览历史笔记。插件会持续补充当前页面能读取的作品；深度分析需要笔记正文或视频转写。</p>
       <details id="setup-details" open><summary>设置账号与创作方向</summary>
         <form id="setup-form" class="form-grid">
@@ -26,8 +27,18 @@
         </form>
       </details>
       <div id="coverage" class="metrics" aria-label="已采集数据"></div>
+      <article id="creator-positioning" class="creator-positioning research-positioning" aria-labelledby="creator-positioning-title">
+        <div class="section-heading"><h3 id="creator-positioning-title">你的 UP 核心定位</h3><span id="creator-positioning-status" class="chip">正在读取</span></div>
+        <p id="creator-positioning-summary" class="research-position-summary">正在读取账号定位与作品发布时间…</p>
+        <p id="creator-positioning-note" class="subtle"></p>
+        <dl id="creator-positioning-facets" class="research-position-facets"></dl>
+        <div id="creator-positioning-publication" class="creator-publication"></div>
+        <p id="creator-positioning-generated" class="subtle"></p>
+        <details id="creator-positioning-evidence" class="group"><summary id="creator-positioning-evidence-title">定位依据与每篇发稿时间</summary><div id="creator-positioning-evidence-content"></div></details>
+        <a class="text-link" href="#similar-creators">查看相似账号与寻找依据 ↓</a>
+      </article>
     </section>
-    <section class="panel" id="model-settings"><p class="eyebrow">先选模型，再开始分析</p><h2 id="model-settings-summary">选择模型服务与模型</h2>
+    <section class="panel" id="model-settings"><p class="eyebrow">02 · 模型设置</p><h2>模型设置与分析进度</h2><p id="model-settings-summary" class="muted">选择模型服务与模型</p>
         <form id="model-form" class="form-grid">
           <label>模型服务<select id="model-provider" required><option value="">请选择模型服务</option><option value="deepseek">DeepSeek</option><option value="openai_compatible">OpenAI 兼容服务</option><option value="ollama">本地 Ollama</option></select></label>
           <label>模型<select id="model-name" required disabled><option value="">请选择模型</option></select></label>
@@ -36,12 +47,7 @@
           <p class="wide muted">首次配置由你明确选择服务商、模型并填写自己的 API Key（本机 Ollama 可留空）。保存后会自动补齐少量样本，并用所选模型完成首轮分析。作品标题、正文、作者信息、创作方向与历史标题分组摘要（最多 12 组代表标题及数量）会发送给该服务，可能产生模型用量费用。失败后由你手动重试。</p><div class="wide button-row"><button id="model-save" type="submit">保存并开始分析</button><button id="model-catalog" class="secondary" type="button">刷新模型列表</button><button id="model-test" class="secondary" type="button">测试已保存的连接</button></div>
         </form>
         <p id="model-status" class="muted" role="status">正在读取模型设置…</p>
-    </section>
-    <nav class="section-nav" aria-label="工作台章节"><a href="#model-settings">模型设置</a><a href="#research">模型分析与报告</a><a href="#performance">账号与内容对照</a><a href="#data-debug">资料与调试</a></nav>
-    <section class="panel" id="research">
-      <p class="eyebrow">读作品，再给具体建议</p><h2>深度创作报告</h2>
-      <p class="muted">先解释同行为何入选及可比范围，再提炼你的账号定位。改稿只聚焦有可靠发布时间的最近两篇，每篇最多三条建议，说明原因、同行做法与适用优势。</p>
-
+      <div id="research">
       <p id="automation-status" class="automation-status" role="status" aria-live="polite">正在读取自动分析进度…</p><details id="sample-controls" class="group"><summary>定位样本、改稿目标与补读进度</summary><h3>定位要读哪些作品</h3><label>定位取样方式<select id="research-strategy"><option value="representative">最近 5 篇 + 历史分组代表</option><option value="recent">仅最近 5 篇</option></select></label><p id="research-sampling-plan" class="muted">默认以真实最近 5 篇为基础，再从标题分组补最多 2 篇历史代表，自己最多 7 篇；日期不足时未知日期作品只作定位补充，不算最近发稿。同行最多 2 人各 2 篇，合计最多 11 篇。只使用已采集作品，不能代表全部历史。</p><p id="research-coverage" class="muted">正在检查正文覆盖…</p>
         <div id="research-revision-targets" class="group"><p class="subtle">定位可以参考更多作品；改稿仍只针对已采集且发布时间可靠的最近两篇，每篇最多三条。</p></div>
         <details id="research-title-groups" class="group"><summary id="research-title-groups-summary">标题分组覆盖</summary><p class="subtle">标题只用于分组和选样，可能分错或遗漏；账号定位需要阅读正文，不能把标题分组当成准确语义分类。</p><div id="research-title-groups-content"></div></details>
@@ -52,16 +58,35 @@
         <p class="muted">同行默认仅选有已知发布时间、且近 30 天发布过作品的账号；日期未知不视为活跃。</p><p id="research-ready" class="muted"></p>
       </details>
       <div class="research-consent"><p id="research-disclosure">保存配置后，后台会安排首轮分析；查看或刷新页面不会反复调用模型。</p><button id="research-run" type="button" disabled>重新分析</button></div>
-      <p id="research-status" role="status" aria-live="polite"></p><div id="research-report" class="stack"><p class="empty">保存模型配置后，后台会完成首轮分析。结果会自动显示在这里。</p></div>
+      <p id="research-status" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+    <section class="panel" id="similar-creators" aria-labelledby="similar-creators-title">
+      <p class="eyebrow">03 · 相似账号</p><h2 id="similar-creators-title">谁与你定位相近，为什么</h2>
+      <p class="muted">以创作档案中的核心定位为依据，比较身份、内容主线、表达方式与读者需求。只有共同话题的账号不会直接当作同定位同行。</p>
+        <div class="creator-discovery"><h4>按定位寻找相似创作者</h4><p id="creator-positioning-discovery-message" class="subtle"></p><div id="creator-positioning-queries"></div><button id="creator-positioning-discover" type="button" disabled>按这个定位找同行</button><p class="subtle">此按钮安排页面采集，不发起付费模型报告生成；搜索候选仍需正文验证。</p><p id="creator-positioning-feedback" role="status" aria-live="polite"></p></div>
+      <div id="research-peer-report" class="stack"><p class="empty">尚无经过正文验证的同行，先完成核心定位。</p></div>
+    <details class="group" id="peers"><summary>待验证候选与采集进度</summary>
+      <div class="section-heading"><div><p class="eyebrow">规则初筛 · 待阅读验证</p><h3>待阅读验证的候选</h3></div></div>
+      <p class="muted">候选可来自已浏览主页或历史采集；新的搜索使用上方核心定位计划。阅读正文后再核对身份、表达方式与读者需求。采集任务由已连接的浏览器插件执行。采集按本地节奏逐项执行，默认至少间隔 1 分钟；遇到访问限制会暂停。排队期间也可以手动浏览同行主页补充内容。</p>
+      <p id="task-status" class="muted" role="status"></p>
+      <details id="task-details" class="task-details" hidden><summary>查看采集任务明细</summary><div id="task-list"></div></details>
+      <div id="peer-content" class="peer-grid"><p class="empty">先连接账号并采集自己的作品，再开始发现。</p></div>
+    </details>
+    </section>
+    <section class="panel" id="recent-revisions" aria-labelledby="recent-revisions-title">
+      <p class="eyebrow">04 · 最近两篇改稿</p><h2 id="recent-revisions-title">最近两篇，优先改什么</h2>
+      <p class="muted">只针对已采集且发布时间可靠的最近两篇，每篇最多三条建议；解释为什么改、同行怎样做，以及如何验证。</p>
+      <div id="research-report" class="stack"><p class="empty">完成正文分析后，最近两篇的改稿建议会显示在这里。</p></div>
     </section>
     <section class="panel" id="performance" aria-labelledby="performance-title">
-      <div class="section-heading"><div><p class="eyebrow">先看账号，再比较内容</p><h2 id="performance-title">账号表现与内容对照</h2></div><button id="performance-refresh" class="secondary" type="button">刷新记录</button></div>
+      <div class="section-heading"><div><p class="eyebrow">05 · 账号数据对比</p><h2 id="performance-title">账号数据对比</h2></div><button id="performance-refresh" class="secondary" type="button">刷新记录</button></div>
       <p class="muted">已有历史记录就可以分析，无需等待今天同步。先看账号贡献，再比较主题、稿件和可对照同行；时间口径不同的数据只作描述。</p>
       <p id="performance-summary" class="muted"></p>
       <p id="performance-feedback" class="muted" role="status" aria-live="polite"></p>
       <div class="performance-tabs" role="tablist" aria-label="表现分析视角"><button id="performance-tab-account" type="button" role="tab" aria-selected="true" aria-controls="performance-account" data-view="account">账号总览</button><button id="performance-tab-topics" type="button" role="tab" aria-selected="false" aria-controls="performance-topics" data-view="topics" tabindex="-1">主题变化</button><button id="performance-tab-posts" type="button" role="tab" aria-selected="false" aria-controls="performance-posts" data-view="posts" tabindex="-1">稿件对比</button><button id="performance-tab-peers" type="button" role="tab" aria-selected="false" aria-controls="performance-peers" data-view="peers" tabindex="-1">同行对照</button></div>
       <div id="performance-account" role="tabpanel" aria-labelledby="performance-tab-account"><div id="performance-account-content"></div></div>
-      <div id="performance-topics" role="tabpanel" aria-labelledby="performance-tab-topics" hidden><label>比较窗口<select id="performance-topic-window"><option value="latest">现有累计记录（仅描述）</option><option value="1">发布后第 1 天</option><option value="3">发布后第 3 天</option><option value="7">发布后第 7 天</option></select></label><p class="subtle">图文、视频分开查看主题贡献与典型稿件。变化只使用前后都有记录的同一批稿件，不把新增采集样本当成增长。</p><div id="performance-topic-content"></div></div>
+      <div id="performance-topics" role="tabpanel" aria-labelledby="performance-tab-topics" hidden><label>比较窗口<select id="performance-topic-window"><option value="latest">现有累计记录（仅描述）</option><option value="1">发布后第 1 天</option><option value="3">发布后第 3 天</option><option value="7">发布后第 7 天</option></select></label><p class="subtle">默认查看全部历史作品的主题贡献；选择日期后按发稿时间筛选。作品累计表现不等于账号统计期间的流量，前后观察变化作为辅助证据。</p><div id="performance-topic-content"></div></div>
       <div id="performance-posts" role="tabpanel" aria-labelledby="performance-tab-posts" hidden>
         <div class="performance-filters"><label>主题<select id="performance-comparison-topic"><option value="">全部主题</option></select></label><label>体裁<select id="performance-comparison-format"><option value="">全部体裁</option><option value="image">图文</option><option value="video">视频</option><option value="text">文字</option><option value="unknown">体裁未知</option></select></label><label>比较窗口<select id="performance-comparison-window"><option value="latest">现有累计记录（仅描述）</option><option value="1">发布后第 1 天</option><option value="3">发布后第 3 天</option><option value="7">发布后第 7 天</option></select></label></div>
         <div id="performance-comparison-content"></div>
@@ -75,18 +100,11 @@
       </details>
       <details class="group"><summary>数据时间与比较口径</summary><div id="performance-limitations"><p class="subtle">未知截止时间不用于第 1、3、7 天和增长比较。</p></div></details>
     </section>
-    <details id="data-debug" class="panel"><summary>资料与调试：采集记录、同行候选与规则初筛</summary><p class="muted">以下为采集明细和本地规则提示，不是模型对账号的判断。内容定位、同行比较与改稿结论请以上方正文报告为准。</p>
+    <details id="data-debug" class="panel"><summary>资料与调试：规则初筛与草稿检查</summary><p class="muted">以下为采集明细和本地规则提示，不是模型对账号的判断。内容定位、同行比较与改稿结论请以上方正文报告为准。</p>
     <div class="columns">
       <section class="panel" id="portrait"><p class="eyebrow">规则初筛 · 非模型报告</p><h2>主题与表达线索</h2><div id="profile-content" class="stack"><p class="empty">有了历史作品，这里会展示主题、表达方式和对应作品。</p></div></section>
       <section class="panel" id="audience"><p class="eyebrow">03 · 理解反馈</p><h2>最新稿件与受众</h2><div id="audience-content" class="stack"><p class="empty">等待自己的作品与可见互动。</p></div></section>
     </div>
-    <section class="panel" id="peers">
-      <div class="section-heading"><div><p class="eyebrow">规则初筛 · 待阅读验证</p><h2>值得进一步阅读的同行候选</h2></div><button id="discover" type="button" disabled>发现同类博主</button></div>
-      <p class="muted">根据你的作品主题寻找候选，比较共同点、差异与可学习作品。采集任务由已连接的浏览器插件执行。采集按本地节奏逐项执行，默认至少间隔 1 分钟；遇到访问限制会暂停。排队期间也可以手动浏览同行主页补充内容。</p>
-      <p id="task-status" class="muted" role="status"></p>
-      <details id="task-details" class="task-details" hidden><summary>查看采集任务明细</summary><div id="task-list"></div></details>
-      <div id="peer-content" class="peer-grid"><p class="empty">先连接账号并采集自己的作品，再开始发现。</p></div>
-    </section>
     <section class="panel" id="draft">
       <p class="eyebrow">规则初筛 · 非模型改稿</p><h2>草稿基础检查</h2><p class="muted">根据文本规则检查标题、结构和主题线索。具体逐篇解读与最近稿件改写请使用上方深度报告。</p>
       <div class="columns draft-columns"><form id="draft-form"><label>标题<input id="draft-title" required maxlength="500" placeholder="这次准备讲什么？"></label><label>正文 / 视频脚本<textarea id="draft-body" required rows="10" maxlength="30000" placeholder="粘贴你的草稿；本工作台不会自动发布。"></textarea></label><button type="submit">分析这篇草稿</button></form><div id="draft-result" class="stack"><p class="empty">分析结果会显示在这里。建议以已有证据为基础，不预测未发生的点赞或曝光。</p></div></div>

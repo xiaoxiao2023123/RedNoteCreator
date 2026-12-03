@@ -398,8 +398,8 @@ def test_report_keeps_one_account_snapshot_during_concurrent_switch(
 ) -> None:
     original = getattr(PerformanceService, switch_at)
 
-    def switch_then_return(instance: PerformanceService) -> dict[str, Any]:
-        before = original(instance) if switch_at == "report" else None
+    def switch_then_return(instance: PerformanceService, *args: Any) -> dict[str, Any]:
+        before = original(instance, *args) if switch_at == "report" else None
         with ThreadPoolExecutor(max_workers=1) as pool:
             pool.submit(instance.service.setup, {"creator_id": "other"}).result(timeout=5)
         return before if before is not None else original(instance)
@@ -547,3 +547,29 @@ def test_advice_only_targets_two_recent_dated_public_posts(subject: PerformanceS
     report = subject.report()
     assert {p["note_id"] for p in report["posts"] if p["advice"]} == {"1", "2"}
     assert len(report["advice"]) <= 6
+
+
+def test_period_api_filters_publications_and_rejects_incomplete_intervals(
+    subject: PerformanceService,
+) -> None:
+    subject.ingest(batch())
+    app = FastAPI()
+    app.include_router(create_performance_router(subject.service))
+    with TestClient(app) as client:
+        partial = client.get('/api/creator/performance?period_start=2026-01-01')
+        assert partial.status_code == 422
+        reversed_dates = client.get(
+            '/api/creator/performance?period_start=2026-01-02&period_end=2026-01-01')
+        assert reversed_dates.status_code == 422
+        response = client.get(
+            '/api/creator/performance?period_start=2026-01-01&period_end=2026-01-01')
+        assert response.status_code == 200
+        data = response.json()
+        assert data['period_analysis']['publications']['post_count'] == 1
+        assert data['period_analysis']['account']['status'] == 'missing'
+        assert data['peer_comparison']['owner_id'] == 'owner'
+        assert data['peer_comparison']['period']['label'] == '所选时段发布样本'
+        empty = client.get(
+            '/api/creator/performance?period_start=2026-01-02&period_end=2026-01-02').json()
+        assert empty['period_analysis']['publications']['post_count'] == 0
+        assert len(empty['posts']) == 1  # The full evidence store remains available.

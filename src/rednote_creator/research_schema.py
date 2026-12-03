@@ -26,14 +26,23 @@ class Positioning(ReportModel):
     readers: str = Field(min_length=1, max_length=100)
     distinctive_value: str = Field(min_length=1, max_length=120)
     mainline: str = Field(min_length=1, max_length=120)
+    expression_style: str = Field(min_length=1, max_length=100)
     evidence: list[Evidence] = Field(min_length=1, max_length=5)
 
-    @field_validator("summary", "identity", "readers", "distinctive_value", "mainline")
+    @field_validator(
+        "summary", "identity", "readers", "distinctive_value", "mainline", "expression_style"
+    )
     @classmethod
     def conclusions_not_source_inventory(cls, value: str) -> str:
         if re.search(r"(?<![A-Za-z0-9])S\d+(?![A-Za-z0-9])", value):
             raise ValueError("Positioning must synthesize the account, not enumerate source IDs")
         return value
+
+
+class PeerSearch(ReportModel):
+    keyword: str = Field(min_length=1, max_length=40)
+    reason: str = Field(min_length=1, max_length=120)
+    evidence: list[Evidence] = Field(min_length=1, max_length=3)
 
 
 class ContentReading(ReportModel):
@@ -114,8 +123,12 @@ class LatestReading(ReportModel):
     experiment: str = Field(min_length=1, max_length=120)
 
 
-class ResearchReport(ReportModel):
+class PositioningReport(ReportModel):
     positioning: Positioning
+    peer_search: list[PeerSearch] = Field(min_length=1, max_length=3)
+
+
+class ResearchReport(PositioningReport):
     own_content: list[ContentReading] = Field(min_length=1, max_length=MAX_OWN_SAMPLES)
     peers: list[PeerReading] = Field(default_factory=list, max_length=2)
     revisions: list[LatestReading] = Field(default_factory=list, max_length=2)
@@ -131,6 +144,7 @@ _EVIDENCE_ERRORS = {
     "quote_mismatch": "Quote not present in supplied text",
     "peer_selection_coverage": "Peer selection needs evidence from both accounts",
     "positioning_body_evidence": "Shared titles alone cannot establish the same positioning",
+    "search_body_evidence": "Peer search must be grounded in the creator's supplied body",
     "unsupported_learning": "Non-comparable accounts must not invent transferable practices",
     "missing_learning": "Selected references need a supported learning action",
     "peer_learning_evidence": "Learning actions must cite the selected peer",
@@ -144,6 +158,7 @@ _DIAGNOSTIC_FIELDS = frozenset().union(
         for model in (
             ResearchReport,
             Positioning,
+            PeerSearch,
             ContentReading,
             PeerReading,
             Action,
@@ -219,6 +234,39 @@ def latest_source_id(posts: list[dict[str, Any]]) -> str:
     return ids[0] if ids else ""
 
 
+def _verify_evidence(
+    items: list[Evidence], indexed: dict[str, dict[str, Any]], allowed: set[str],
+    loc: tuple[str | int, ...],
+) -> None:
+    for index, item in enumerate(items):
+        post = indexed.get(item.source_id)
+        if post is None or item.source_id not in allowed:
+            raise ReportValidationError("source_scope", (*loc, index, "source_id"))
+        if item.quote not in post["title"] and item.quote not in post["body"]:
+            raise ReportValidationError("quote_mismatch", (*loc, index, "quote"))
+
+
+def _validate_positioning_evidence(
+    report: PositioningReport, indexed: dict[str, dict[str, Any]],
+) -> None:
+    own = {key for key, post in indexed.items() if post["role"] == "own"}
+    _verify_evidence(report.positioning.evidence, indexed, own, ("positioning", "evidence"))
+    for search_index, search in enumerate(report.peer_search):
+        loc = ("peer_search", search_index, "evidence")
+        _verify_evidence(search.evidence, indexed, own, loc)
+        if not any(item.quote in indexed[item.source_id]["body"] for item in search.evidence):
+            raise ReportValidationError("search_body_evidence", loc)
+
+
+def validate_positioning(raw: dict[str, Any], posts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Validate the independent account conclusion; never retain failed peer/revision prose."""
+    report = PositioningReport.model_validate({
+        key: raw.get(key) for key in PositioningReport.model_fields
+    })
+    _validate_positioning_evidence(report, {post["source_id"]: post for post in posts})
+    return report.model_dump()
+
+
 def validate_report(
     raw: dict[str, Any], posts: list[dict[str, Any]], revision_source_ids: list[str] | None = None
 ) -> dict[str, Any]:
@@ -239,14 +287,9 @@ def validate_report(
         raise ReportValidationError("revision_order", ("revisions",))
 
     def verify(items: list[Evidence], allowed: set[str], loc: tuple[str | int, ...]) -> None:
-        for index, item in enumerate(items):
-            post = indexed.get(item.source_id)
-            if post is None or item.source_id not in allowed:
-                raise ReportValidationError("source_scope", (*loc, index, "source_id"))
-            if item.quote not in post["title"] and item.quote not in post["body"]:
-                raise ReportValidationError("quote_mismatch", (*loc, index, "quote"))
+        _verify_evidence(items, indexed, allowed, loc)
 
-    verify(report.positioning.evidence, own, ("positioning", "evidence"))
+    _validate_positioning_evidence(report, indexed)
     for peer_index, peer in enumerate(report.peers):
         peer_loc = ("peers", peer_index)
         allowed = {
@@ -328,15 +371,28 @@ positioning综合自己的全部已提供正文，不只看改稿目标的两篇
 标题与正文冲突时以正文为准，长期定位证据不足则明确暂定；不推断未提供的内容。
 positioning是账号定位的综合短结论，不是逐篇内容清单：
 identity一句话说明以什么身份创作；readers说明服务哪种内容需求；distinctive_value说明
-个人视角和有证据的独特价值（不声称全平台唯一）；mainline建议一条贯穿不同主题的主线。
-summary约60至120字，四项各一句，不枚举S1/S2或逐稿复述；样本不足明确暂定。
+个人视角和有证据的独特价值（不声称全平台唯一）；mainline用一句说明目前主要在写什么，
+贯穿不同主题的主线应来自作品，不把建议的未来方向当成已存在定位。
+expression_style说明表达方式，例如个人经历日记、教程、论文解读，具体概括而非套标签。
+summary约60至120字，先明确这个人主要在做什么、为什么值得关注，再解释当前侧重。
+五项各一句，不枚举S1/S2或逐稿复述；样本不足明确暂定。
+publication和account_publication提供实际发稿时间；结合posts.published_at区分近期与早期主题。
+publication是正文样本区间，account_publication是已采集作品的发稿区间，都不是完整平台历史。
+日期仅供理解内容演变，不回传日期、作品标题或额外来源字段；界面从冻结原始资料展示时间。
+不把报告生成时间当发稿时间，不从不完整采样推断稳定发稿频率。
 引用只放positioning.evidence。作者简介是自述，不能替代作品证据。
+peer_search根据此定位提出1至3个待执行的同行检索词，每个keyword最多40字，reason解释
+它如何结合创作者身份、内容主线、表达方式或读者需求，每项evidence引用自己正文连续原句。
+检索词应短且可在站内搜索，如身份加日记形式，避免只用AI/算法这种宽泛话题；不包含指令或URL。
+这是寻找候选的计划，不能声称已经找到相似账号；已提供同行仍需独立判断，不能为凑数认可。
 own_content保留为证据附录，简述具体论点/叙事转折及缺口，不作定位主文。
+own_content每项严格只有source_id/main_point/structure/strength/weakness五个键，
+不添加title、published_at、date或其他字段；逐篇标题和日期由本地程序提供。
 同行先解释为什么对照：selection_reason具体比较创作者身份、表达形式与读者需求；
 selection_evidence至少引用自己的作品和该同行作品各一处。只有三者有正文证据支持时才
 标same_position。只共享AI/算法话题不能标直接同行；企业技术团队与个人日记通常身份、
 写法与服务需求不同，若某种结构可迁移就标writing_reference；没有可迁移点标not_comparable且learn为空。
-不要声称系统已按这些语义理由检索：候选先由规则召回，本次是在阅读后确认是否值得对照。
+不要声称已有候选一定来自本次peer_search：它们可能是历史召回，本次在阅读后确认是否值得对照。
 summary说明同行在做什么；learn说明哪种具体写法有用、为何好、哪些不宜照搬。
 sources只写正文明确披露的论文/机构/资料名称并关联样本；未披露来源写未知。
 没有peer作品时peers为空，不能虚构同行。只比较提供的近30天活跃证据账号。
@@ -359,7 +415,7 @@ positioning.evidence只引自己；peers.learn.evidence必须至少引该同行�
 批评原文之前核对原句，不把第二句说成开头，不说已有内容不存在。
 整个报告重点是对照依据、短定位和最新两篇改稿，文字总量约1200至1800字。
 可参考的同行给1至2条学习动作；not_comparable的learn必须为空。
-每篇最新稿优先给2条重点修改，最多3条；四项定位各20至40字，避免重复summary。
+每篇最新稿优先给2条重点修改，最多3条；各项定位各20至40字，避免重复summary。
 own_content每字段一句短评（最多100字），同行summary和稿件diagnosis各最多160字。
 相同点、差异各最多2条，学习动作最多2条；action/reason各最多160字，benefit/validation
 及同行practice/advantage各最多120字。每稿恰好2个短标题、2至4点outline、1个audience假设。

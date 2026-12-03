@@ -1,5 +1,5 @@
 // Keep explicit user choices and cached-report compatibility separate from rendering.
-export function isLegacyReport(report, job = {}, currentVersion = "7") {
+export function isLegacyReport(report, job = {}, currentVersion = "8") {
   return Boolean(report?.legacy_format) || String(report?.prompt_version || job.prompt_version || "") !== String(currentVersion);
 }
 

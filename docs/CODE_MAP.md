@@ -37,6 +37,7 @@ RedNoteCreator/
 │   ├── analysis.py                可解释的主题/表达规则、候选初筛
 │   ├── activity.py                真实发布日期与近 30 天活跃证据
 │   ├── sampling.py                最近五篇 + 标题分组代表作，改稿另取两篇
+│   ├── positioning.py             核心定位、冻结发稿时间、来源有效性与同行检索计划
 │   ├── llm.py                     个人模型设置、连接和模型请求
 │   ├── automation.py              保存配置后的自动首轮状态机
 │   ├── research.py                证据包、正文补读、异步报告与缓存
@@ -44,6 +45,7 @@ RedNoteCreator/
 │   ├── performance_models.py      指标、时间、身份与快照输入结构
 │   ├── performance.py             每日保存、D1/D3/D7、三层表现统计
 │   ├── performance_comparison.py  账号/主题合计、贡献及固定样本变化
+│   ├── performance_periods.py     账号统计周期、作品发布区间和历史默认范围
 │   ├── peer_comparison.py         同定位同行的公开指标与真实观察历史
 │   ├── performance_conversion.py  同口径千曝光归因关注分析
 │   └── web/

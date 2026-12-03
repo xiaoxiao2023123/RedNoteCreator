@@ -4,6 +4,33 @@ const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 (async () => {
   const view = await import(pathToFileURL(path.resolve(__dirname, '../src/rednote_creator/web/performance-view-model.js')));
+  const { requestJson } = await import(pathToFileURL(path.resolve(__dirname, '../src/rednote_creator/web/api.js')));
+  const originalFetch = globalThis.fetch; const requests = [];
+  globalThis.fetch = async (url, options) => { requests.push({ url, options }); return { ok: true, json: async () => ({ ok: true }) }; };
+  try {
+    const query = '/creator/performance?period_start=2026-11-01&period_end=2026-11-30';
+    assert.deepEqual(await requestJson(query), { ok: true });
+    assert.equal(requests[0].url, `/api${query}`);
+    assert.equal(requests[0].options.method, 'GET');
+    assert.equal(requests[0].options.mode, 'same-origin');
+    assert.equal(requests[0].options.credentials, 'omit');
+    await requestJson('/creator/performance?period_end=2028-02-29&period_start=2028-02-01');
+    await requestJson('/creator/performance');
+    await requestJson('/creator/model-test', { method: 'POST', body: '{}' });
+    assert.equal(requests[3].options.headers['X-RedNoteCreator'], '1');
+    const sent = requests.length;
+    for (const invalid of [
+      'https://example.test/creator/performance?period_start=2026-11-01&period_end=2026-11-30',
+      '//example.test/creator/performance', '/creator/../performance',
+      '/creator/research-state?period_start=2026-11-01&period_end=2026-11-30',
+      '/creator/performance?period_start=2026-11-01',
+      '/creator/performance?period_start=2026-02-30&period_end=2026-03-01',
+      '/creator/performance?period_start=2026-12-01&period_end=2026-11-30',
+      `${query}&redirect=https://example.test`, `${query}&period_start=2026-11-01`, `${query}#fragment`,
+    ]) await assert.rejects(requestJson(invalid), /Invalid workspace API path/);
+    await assert.rejects(requestJson(query, { method: 'POST', body: '{}' }), /Invalid workspace API path/);
+    assert.equal(requests.length, sent, 'Rejected routes must never reach fetch');
+  } finally { globalThis.fetch = originalFetch; }
   assert.equal(view.metricValue('views', null), '未采集');
   assert.equal(view.metricValue('views', undefined), '未采集');
   assert.equal(view.metricValue('views', 0), '0');

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException
@@ -25,13 +26,24 @@ def create_performance_router(service: CreatorService) -> APIRouter:
     router = APIRouter(prefix="/api/creator", tags=["performance"])
 
     @router.get("/performance")
-    def report() -> dict[str, Any]:
+    def report(period_start: date | None = None, period_end: date | None = None) -> dict[str, Any]:
+        if (period_start is None) != (period_end is None) or (
+            period_start and period_end and period_start > period_end
+        ):
+            raise HTTPException(422, "请选择完整且起止顺序正确的分析时段")
+        if period_start and period_end and (
+            period_start.toordinal() <= (period_end - period_start).days + 1
+        ):
+            raise HTTPException(422, "分析时段过大，无法确定上一等长周期")
         # Keep account, sync status and peer evidence in one read snapshot during switches.
         with service.db.conn:
             service.db.conn.execute("BEGIN")
-            data = performance.report()
+            data = performance.report(period_start, period_end)
+            selected = data["period_analysis"]["period"]
             data["peer_comparison"] = build_peer_comparison(
-                service, owner_id=data["owner_id"] or ""
+                service, owner_id=data["owner_id"] or "",
+                period_start=date.fromisoformat(selected["start"]) if selected["start"] else None,
+                period_end=date.fromisoformat(selected["end"]) if selected["end"] else None,
             )
             return data
 

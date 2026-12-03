@@ -62,7 +62,9 @@ def test_local_api_flow_and_canonical_terminal_replay(client: TestClient) -> Non
     state = client.get("/api/creator/state").json()
     assert state["coverage"]["own_posts"] == 1
     assert state["report"]["latest_post"]["note_id"] == "one"
-    assert any(task["type"] == "search" for task in state["tasks"])
+    assert not any(task["type"] == "search" for task in state["tasks"])
+    assert state["core_positioning"]["status"] == "missing"
+    assert state["discovery_plan"]["status"] == "waiting_positioning"
 
 
 @pytest.mark.parametrize(
@@ -346,6 +348,9 @@ def test_permanent_author_conflict_closes_receipt_without_blocking_next_task(
         "body": "已经确认的正文", "detail_read": True,
     }]})
     task_id = client.get("/api/tasks/next", headers=HEADERS).json()["id"]
+    following_id = service.queue.enqueue_with_id("search", {
+        "creator_owner_id": "owner", "keyword": "合成后续任务",
+    })
     receipt = {"task_id": task_id, "status": "ok", "notes": [
         {"note_id": "b" * 24, "creator_id": "owner", "title": "应随冲突批次回滚"},
         {"note_id": "a" * 24, "creator_id": "other-author", "title": "冲突作者"},
@@ -369,7 +374,7 @@ def test_permanent_author_conflict_closes_receipt_without_blocking_next_task(
     following = client.get("/api/tasks/next", headers=HEADERS)
     assert following.status_code == 200
     assert following.json()["type"] == "search"
-    assert following.json()["id"] != task_id
+    assert following.json()["id"] == following_id != task_id
 
 
 def test_transient_ingest_failure_keeps_first_receipt_retryable(

@@ -136,12 +136,6 @@ function renderTasks(tasks = []) {
   return summary;
 }
 
-function updateDiscoveryButton() {
-  const state = taskSummary(currentState?.tasks);
-  $("discover").disabled = !currentState?.owner || state.pending > 0;
-  $("discover").textContent = state.running ? "正在采集作品" : state.waiting ? "等待采集完成" : state.failed ? "重试失败任务" : currentState?.owner && !currentState?.coverage?.own_posts ? "采集作品并发现同行" : "发现同类博主";
-}
-
 function renderAudience(report = {}, coverage = {}) {
   const target = $("audience-content");
   target.replaceChildren();
@@ -208,7 +202,6 @@ function render(data) {
   renderAudience(report, coverage);
   $("limitations").replaceChildren(lines(report.limitations));
   renderTasks(data.tasks);
-  updateDiscoveryButton();
   $("connection").textContent = "已连接本地服务";
 }
 
@@ -271,12 +264,6 @@ submit("import-form", async () => {
   try { payload = JSON.parse(await file.text()); } catch { throw new Error("文件不是有效的 JSON。"); }
   await api("/ingest", payload);
   if (await refresh()) notice("数据已导入，分析已更新。");
-});
-$("discover").addEventListener("click", async () => {
-  $("discover").disabled = true;
-  try { const result = await api("/discover", {}); notice(result.message || `已安排 ${result.queued || 0} 个发现任务。`); await refresh(); }
-  catch (error) { notice(describeError(error), true); }
-  finally { updateDiscoveryButton(); }
 });
 $("refresh").addEventListener("click", () => { notice(""); void refresh(); });
 // Poll only while this workspace is visible. This also picks up newly viewed

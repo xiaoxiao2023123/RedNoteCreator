@@ -212,3 +212,74 @@ def test_explicit_owner_stays_fixed_after_workspace_switch(creator: CreatorServi
     empty = build_peer_comparison(creator, owner_id="")
     assert empty["status"] == "no_owner" and empty["owner_id"] is None
     assert not empty["confirmed"] and not empty["pending"]
+
+
+def test_selected_publication_period_reports_public_account_totals_and_posting_counts(
+    creator: CreatorService,
+) -> None:
+    from datetime import date
+
+    creator.ingest({"posts": [
+        post("own-now", like_count=3, published_at="2025-01-25T00:00:00Z"),
+        post("own-before", like_count=100, published_at="2025-01-24T00:00:00Z"),
+        post("peer-now", "peer", like_count=0, published_at="2025-01-25T00:00:00Z"),
+        post("peer-unknown", "peer", like_count=999, published_at=None),
+    ]})
+    report(creator, {"peer": "same_position"})
+    result = build_peer_comparison(creator, period_start=date(2025, 1, 25),
+                                   period_end=date(2025, 1, 25))
+    summary = result["confirmed"][0]["account"]
+    assert summary["own"]["posts"] == 1 and summary["own"]["previous_posts"] == 1
+    assert summary["own"]["metrics"]["likes"]["total"] == 3
+    assert summary["peer"]["posts"] == 1 and summary["peer"]["previous_posts"] == 0
+    assert summary["peer"]["metrics"]["likes"]["total"] == 0
+    assert set(summary["peer"]["metrics"]) == {"likes", "collects", "comments"}
+    assert "impressions" not in summary["peer"]["metrics"]
+    assert "avg_watch_seconds" not in summary["peer"]["metrics"]
+    assert summary["peer"]["first_published_at"] is not None
+
+
+def test_known_private_own_notes_never_enter_public_totals_counts_or_changes(
+    creator: CreatorService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rednote_creator.performance import PerformanceService
+    from rednote_creator.performance_models import SnapshotBatch
+
+    for when, public_likes, hidden_likes in [
+        ("2025-01-26T00:00:00+00:00", 1, 10), ("2025-01-27T00:00:00+00:00", 3, 99),
+    ]:
+        observe(creator, monkeypatch, when, [
+            post("public", like_count=public_likes), post("hidden", like_count=hidden_likes),
+            post("unknown", like_count=0), post("peer", "peer", like_count=1),
+        ])
+    report(creator, {"peer": "same_position"})
+    # The public collector also works before dashboard tables have been initialized.
+    assert build_peer_comparison(creator)["confirmed"][0]["account"]["own"]["posts"] == 3
+    performance = PerformanceService(creator)
+
+    def visibility(note: str, value: str, when: str) -> None:
+        performance.ingest(SnapshotBatch.model_validate({
+            "owner_id": "owner", "source": "creator_export", "identity_basis": "manual_import",
+            "observed_at": when, "posts": [{
+                "note_id": note, "title": note, "published_at": "2025-01-25T00:00:00Z",
+                "visibility": value, "metrics": {"likes": {"value": 0}},
+            }],
+        }))
+
+    visibility("hidden", "private", "2025-01-28T00:00:00+00:00")
+    visibility("unknown", "unknown", "2025-01-28T00:00:00+00:00")
+    with creator.db.conn:
+        creator.db.conn.execute("INSERT INTO performance_snapshots VALUES(?,?,?,?,?)", (
+            "another-owner", "public", "2025-01-29T00:00:00+00:00", "2025-01-29",
+            json.dumps({"visibility": "private"}),
+        ))
+    peer = build_peer_comparison(creator)["confirmed"][0]
+    assert peer["account"]["own"]["posts"] == 2
+    assert peer["account"]["own"]["metrics"]["likes"]["total"] == 3
+    assert peer["strata"][0]["own"]["posts"] == 2
+    changes = peer["strata"][0]["own_change"]
+    assert changes["metrics"]["likes"]["total_delta"] == 2
+    assert {item["note_id"] for item in changes["intervals"]} == {"public", "unknown"}
+    # A later explicit public observation supersedes the old private status.
+    visibility("hidden", "public", "2025-01-30T00:00:00+00:00")
+    assert build_peer_comparison(creator)["confirmed"][0]["account"]["own"]["posts"] == 3
