@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException
 
+from rednote_creator.peer_comparison import build_peer_comparison
 from rednote_creator.performance import PerformanceService
 from rednote_creator.performance_models import (
     OwnerInput,
@@ -25,7 +26,7 @@ def create_performance_router(service: CreatorService) -> APIRouter:
 
     @router.get("/performance")
     def report() -> dict[str, Any]:
-        return performance.report()
+        return {**performance.report(), "peer_comparison": build_peer_comparison(service)}
 
     @router.get("/performance-sync")
     def sync() -> dict[str, Any]:

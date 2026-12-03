@@ -33,5 +33,24 @@ const path = require('node:path');
   assert.match(view.conversionBasis({ status: 'available', per_1000: 2, attributed_follows: 4, impressions: 2000, as_of: '2026-12-02T08:00:00Z', age_hours: 25 }), /4 个归因关注.*2,000 次曝光.*稿龄 25.0 小时/);
   assert.equal(view.conversionSummaryValue({ valid_count: 0, weighted_per_1000: null }, 'weighted_per_1000'), '待核实');
   assert.equal(view.conversionSummaryValue({ valid_count: 3, weighted_per_1000: 0 }, 'weighted_per_1000'), '0');
-  console.log('Performance presentation checks passed: null versus zero, time scope, milestone states, identity binding and sync status.');
+  const posts = [
+    { note_id: 'one', topic: '工作日记', content_type: 'image', metrics: { views: { value: 0 } }, milestones: { '1': { status: 'missing', metrics: {} }, '3': { status: 'partial', metrics: { views: { value: 10 } } }, '7': { status: 'pending', metrics: {} } }, conversion: { current: { status: 'available', per_1000: 0 } } },
+    { note_id: 'two', topic: '生活', content_type: 'video', metrics: { views: { value: 50 } }, milestones: {} },
+    { note_id: 'private', topic: '生活', content_type: 'video', visibility: 'private', metrics: { views: { value: 999 } } },
+  ];
+  assert.equal(view.comparisonRows({ posts }).length, 2);
+  assert.deepEqual(view.comparisonRows({ posts }, { contentType: 'video' }).map((row) => row.post.note_id), ['two']);
+  assert.equal(view.comparisonRows({ posts }, { topic: '工作日记' })[0].metrics.views.value, 0);
+  assert.equal(view.comparisonRows({ posts }, { topic: '工作日记', window: '1' })[0].missing, '该时点未采集');
+  assert.equal(view.comparisonRows({ posts }, { topic: '工作日记', window: '7' })[0].missing, '尚未到观察窗口');
+  assert.equal(view.comparisonRows({ posts }, { topic: '工作日记', window: '3' })[0].missing, '该时点未采集');
+  assert.deepEqual(view.comparisonRows({ posts, comparison: { posts: [] } }), []);
+  assert.equal(view.comparisonRows({ posts, comparison: { posts: [posts[0]] } })[0].conversion.per_1000, 0);
+  assert.match(view.totalBasis({ count: 2, missing_count: 1, as_of: null, mixed_cutoffs: true }), /2 篇有值.*1 篇缺失.*未对齐/);
+  assert.equal(view.changeValue('views', { count: 0, delta: 50 }), '不可比');
+  assert.equal(view.changeValue('views', { count: 1, delta: null }), '不可比');
+  assert.equal(view.changeValue('views', { count: 1, delta: 0 }), '0');
+  assert.equal(view.changeValue('views', { count: 1, delta: -5 }), '-5');
+  assert.equal(view.changeValue('views', { count: 1, delta: 5 }), '+5');
+  console.log('Performance presentation checks passed: historical comparisons, filters, missing milestones, fixed-sample changes and source scope.');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

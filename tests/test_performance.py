@@ -127,6 +127,30 @@ def test_append_only_observations_and_replay_idempotence(subject: PerformanceSer
     assert report["posts"][0]["metrics"]["views"]["value"] == 20
 
 
+def test_comparison_report_uses_persisted_evidence_and_current_manual_topic(
+    subject: PerformanceService,
+) -> None:
+    first = batch("2026-01-11T15:59:59+00:00")
+    first.posts[0].metrics["views"].value = 10
+    subject.ingest(first)
+    subject.ingest(batch())
+    subject.set_topic("note", "人工确认的工作日记")
+    report = subject.report()
+    comparison = report["comparison"]
+    assert comparison["account"]["post_count"] == 1
+    assert comparison["account"]["observation_days"] == 2
+    assert comparison["account"]["totals"]["views"]["value"] == 20
+    assert comparison["account"]["totals"]["follows"]["value"] == 10
+    changes = comparison["account"]["change"]["metrics"]
+    assert changes["views"]["delta"] == 10
+    assert changes["impressions"]["delta"] is None  # same cutoff, not another data period
+    assert "avg_watch_seconds" not in comparison["account"]["totals"]
+    assert comparison["topics"][0]["topic"] == "人工确认的工作日记"
+    assert comparison["posts"][0]["milestones"] == report["posts"][0]["milestones"]
+    subject.service.setup({"creator_id": "other"})
+    assert subject.report()["comparison"]["account"]["post_count"] == 0
+
+
 def test_unique_title_and_minute_match_preserves_seconds_and_known_format(
     subject: PerformanceService,
 ) -> None:

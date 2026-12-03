@@ -1,3 +1,3 @@
 """Evidence-based creator analysis, separate from the viewer's preference profile."""
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"

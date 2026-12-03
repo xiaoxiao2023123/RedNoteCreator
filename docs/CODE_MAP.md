@@ -43,13 +43,15 @@ RedNoteCreator/
 │   ├── research_schema.py         报告格式、提示词、引用与错误校验
 │   ├── performance_models.py      指标、时间、身份与快照输入结构
 │   ├── performance.py             每日保存、D1/D3/D7、三层表现统计
+│   ├── performance_comparison.py  账号/主题合计、贡献及固定样本变化
+│   ├── peer_comparison.py         同定位同行的公开指标与真实观察历史
 │   ├── performance_conversion.py  同口径千曝光归因关注分析
 │   └── web/
 │       ├── index.html, studio.css 页面结构和样式
 │       ├── api.js                 统一 HTTP 请求与超时处理
 │       ├── studio.js              账号、采集、导入和草稿交互
 │       ├── research.js            模型配置与研究报告展示
-│       ├── performance.js         稿件、主题、账号表现视图
+│       ├── performance.js         账号、主题、稿件、同行四个比较视图
 │       └── *view-model.js         不依赖 DOM 的校验和展示规则
 ├── tests/                         Python 规则、接口、并发和状态回归
 ├── scripts/                       安装启动、纯逻辑与浏览器回归
@@ -62,7 +64,7 @@ RedNoteCreator/
 
 1. **作品与同行**：网页 → 扩展解析 → 本机 `ingest` → `service.py` 幂等保存 → `analysis.py` 生成主题与表达线索 → 限量搜索和主页任务 → 核实近期发布日期 → 模型判断是否真正可比。规则召回不等于同定位，更不等于优质排名。
 2. **定位与改稿**：用户明确选择模型并保存自己的 Key → `automation.py` 安排一次首轮 → `sampling.py` 选最近两篇及代表作 → 扩展补正文 → `research.py` 冻结证据包 → `llm.py` 调用 → `research_schema.py` 校验 → 工作台展示。逐篇阅读是证据，综合定位才是主结论。
-3. **发布复盘**：创作者后台可见数据 → 扩展分页读取 → 原始快照入库 → 按真实截止时间找 D1/D3/D7 → 稿件、主题、账号统计 → 同曝光档和同稿龄下比较涨粉效率。采集日不能替代指标截止日，账号净增不能替代单篇归因关注。
+3. **发布复盘**：创作者后台可见数据 → 扩展分页读取 → 原始快照入库 → 按真实截止时间找 D1/D3/D7 → 账号总览、主题贡献与变化、稿件横比 → 同曝光档和同稿龄下比较涨粉效率。采集日不能替代指标截止日，账号净增不能替代单篇归因关注。
 
 ## 设计边界
 
@@ -75,6 +77,6 @@ RedNoteCreator/
 
 ## 推荐阅读顺序
 
-先读 `cli.py → app.py → api.py` 理解入口，再读 `service.py → sampling.py → research.py → research_schema.py` 理解内容分析；表现复盘从 `performance_api.py → performance.py → performance_conversion.py` 阅读。排查网页采集则从对应的 `content` 入口沿消息走到 `background.ts`。
+先读 `cli.py → app.py → api.py` 理解入口，再读 `service.py → sampling.py → research.py → research_schema.py` 理解内容分析；表现复盘从 `performance_api.py → performance.py → performance_comparison.py` 阅读，涨粉口径看 `performance_conversion.py`，同行公开表现看 `peer_comparison.py`。排查网页采集则从对应的 `content` 入口沿消息走到 `background.ts`。
 
 修改功能时同时看对应测试，勿仅改提示词或页面：模型流程看 `test_llm.py/test_automation.py/test_research.py`，采集与数据合并看 `test_service.py` 和扩展测试，统计口径看 `test_performance*.py`，页面状态看 `scripts/check_research.cjs/check_ui.cjs`。

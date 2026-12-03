@@ -108,6 +108,23 @@ async function main() {
       posts: [performancePost], topics: [{ topic: "实践方法", content_type: "image", post_count: 1, metrics: { views: { median: 300, count: 1 }, collects: { median: 20, count: 1 }, avg_watch_seconds: { median: 9, count: 1 } }, milestones: { "1": { post_count: 1, metrics: { views: { median: 100, count: 1 } } }, "3": { post_count: 0, metrics: {} }, "7": { post_count: 0, metrics: {} } } }],
       account: { observed_post_count: 1, snapshot_days: 2, latest_observed_at: "2026-12-02T08:00:00Z", post_totals: { views: { value: 300, count: 1, as_of: null } }, official_metrics: null, overall_avg_watch_seconds: null },
       advice: [{ kind: "revise", title: "给案例补适用条件", reason: "有收藏，尚不能证明读完", action: "补充输入和限制", validation: "比较第 7 天收藏与具体提问", evidence: [{ ...post, metrics: { collects: 20 } }] }], limitations: ["单篇时长中位数不是账号观众人均"], milestone_basis: "按真实统计截止时间匹配" };
+    const secondPerformancePost = { ...performancePost, note_id: "abcdef0123456789abcdef09", title: "生活主题视频样本", topic: "生活记录", content_type: "video", metrics: { impressions: metric(500), views: metric(40), collects: metric(0), follows: metric(0) }, milestones: { "1": { status: "missing", metrics: {} }, "3": { status: "missing", metrics: {} }, "7": { status: "pending", metrics: {} } } };
+    performancePost.metrics.impressions = metric(1000);
+    performancePost.metrics.follows = metric(2, null);
+    performanceFixture.posts.push(secondPerformancePost);
+    const total = (value, count = 1, share_of_account = 1) => ({ value, count, missing_count: 0, as_of: "2026-11-26T09:00:00Z", share_of_account });
+    const baseline = { status: "baseline", from_day: "2026-11-26", to_day: "2026-11-26", metrics: {} };
+    const change = { status: "available", from_day: "2026-11-26", to_day: "2026-12-02", metrics: { views: { before: 100, after: 300, delta: 200, count: 1, excluded_count: 1, excluded_reasons: { missing_at_start: 1 }, from_as_of_start: "2026-11-26T09:00:00Z", from_as_of_end: "2026-11-26T09:00:00Z", to_as_of_start: "2026-12-02T08:00:00Z", to_as_of_end: "2026-12-02T08:00:00Z" } } };
+    performanceFixture.comparison = {
+      basis: "只比较固定交集，不把新增覆盖算成增长。",
+      account: { post_count: 2, observation_days: 2, last_observed_at: "2026-12-02T08:00:00Z", totals: { impressions: total(1500, 2), views: total(340, 2), collects: total(20, 2), follows: total(2, 2) }, change },
+      topics: [
+        { topic: "实践方法", post_count: 1, content_types: ["image"], totals: { impressions: total(1000, 1, 2 / 3), views: total(300, 1, 300 / 340), collects: total(20), follows: total(2) }, change },
+        { topic: "生活记录", post_count: 1, content_types: ["video"], totals: { impressions: total(500, 1, 1 / 3), views: total(40, 1, 40 / 340), collects: total(0, 1, 0), follows: total(0, 1, 0) }, change: baseline },
+      ], posts: performanceFixture.posts,
+    };
+    const publicMetrics = { likes: { known_posts: 2, total: 10, median: 5 }, collects: { known_posts: 0, total: null, median: null }, comments: { known_posts: 2, total: 0, median: 0 } };
+    performanceFixture.peer_comparison = { status: "ready", period: { start: "2026-11-02T00:00:00Z", end: "2026-12-02T00:00:00Z", label: "近30天发布样本" }, confirmed: [{ creator_id: "synthetic-peer", display_name: "公开同定位测试", relation: "same_position", reason: "同为个人实践日记", strata: [{ content_type: "image", own: { posts: 2, metrics: publicMetrics }, peer: { posts: 2, metrics: publicMetrics }, own_change: { status: "unknown" }, peer_change: { status: "unknown" } }] }], writing_references: [{ display_name: "写法参考测试", relation: "writing_reference", reason: "身份不同" }], excluded: [{ display_name: "机构候选测试", reason: "定位不同" }], pending: [], limitations: ["公开样本不含同行私密后台；不同观察跨度不能排名"] };
     const unavailableConversion = { status: "excluded", per_1000: null, impressions: 1000, attributed_follows: 2, as_of: null, observed_at: "2026-12-02T08:00:00Z", age_hours: null, reason_codes: ["unknown_cutoff"], reason: "归因关注的统计截止时间未知", exposure_band: "1000_4999" };
     performancePost.conversion = { current: unavailableConversion, d1: { ...unavailableConversion, status: "available", per_1000: 2, as_of: "2026-11-26T09:00:00Z", age_hours: 25, reason_codes: [], reason: "" }, d3: unavailableConversion, d7: { ...unavailableConversion, status: "pending" } };
     const conversionTopic = { topic: "实践方法", content_type: "image", window: "current", post_count: 1, valid_count: 0, excluded_count: 1, excluded_reasons: [{ code: "unknown_cutoff", label: "统计截止时间未知", count: 1 }], impressions: 0, attributed_follows: 0, weighted_per_1000: null, median_per_1000: null, max_post_exposure_share: null, note_ids: [] };
@@ -246,20 +263,41 @@ async function main() {
     await page.getByRole("button", { name: "刷新数据" }).click();
     await page.getByText("测试博主 · 创作档案").waitFor();
     assert.equal(await page.locator("#discover").isDisabled(), true);
-    // Three performance levels preserve missing history and keep writes explicit.
-    await page.locator("#performance-summary").filter({ hasText: "1 篇已保存" }).waitFor();
+    // Existing history opens at account overview; collection is optional and folded.
+    await page.locator("#performance-summary").filter({ hasText: "2 篇已保存" }).waitFor();
+    assert.equal(await page.locator("#performance-tab-account").getAttribute("aria-selected"), "true");
+    assert.equal(await page.locator("#performance-data-settings").evaluate((element) => element.open), false);
+    assert.match(await page.locator("#performance-account-content").textContent(), /历史记录可以直接.*1,500.*340.*同一批稿件/);
+    assert.match(await page.locator("#performance-account-content").textContent(), /缺少前次记录：1 篇/);
+    assert.equal(writes.filter((url) => url.endsWith("/performance-request-sync")).length, 0);
+    await page.locator("#performance-tab-posts").click();
+    assert.equal(await page.locator("#performance-post-detail").evaluate((element) => element.open), false);
+    assert.equal(await page.locator("#performance-comparison-content tbody tr").count(), 2);
+    await page.locator("#performance-comparison-format").selectOption("video");
+    assert.equal(await page.locator("#performance-comparison-content tbody tr").count(), 1);
+    assert.match(await page.locator("#performance-comparison-content").textContent(), /生活主题视频样本/);
+    await page.locator("#performance-comparison-format").selectOption("");
+    await page.locator("#performance-comparison-topic").selectOption("实践方法");
+    assert.equal(await page.locator("#performance-comparison-content tbody tr").count(), 1);
+    await page.locator("#performance-comparison-window").selectOption("3");
+    assert.match(await page.locator("#performance-comparison-content").textContent(), /该时点未采集/);
+    await page.locator("#performance-comparison-window").selectOption("7");
+    assert.match(await page.locator("#performance-comparison-content").textContent(), /尚未到观察窗口/);
+    await page.locator("#performance-comparison-window").selectOption("latest");
+    await page.locator("#performance-comparison-content button").first().click();
     assert.match(await page.locator("#performance-post-content").textContent(), /第 1 天.*第 3 天.*第 7 天/);
     assert.match(await page.locator("#performance-post-content").textContent(), /该时点未采集/);
     assert.match(await page.locator("#performance-post-content").textContent(), /尚未到观察窗口/);
     assert.match(await page.locator("#performance-post-content").textContent(), /截止时间未知/);
     assert.match(await page.locator("#performance-post-content .performance-conversion-row").textContent(), /千曝光归因关注.*待核实/);
     assert.match(await page.locator("#performance-post-content .performance-conversion-row").textContent(), /稿龄 25.0 小时/);
-    assert.equal(await page.locator("#performance-post-select option").count(), 1);
+    assert.equal(await page.locator("#performance-post-select option").count(), 2);
     await page.locator("#performance-post-content input[aria-label='稿件主题']").fill("个人实战");
     await page.getByRole("button", { name: "保存主题", exact: true }).click();
     await page.getByText("主题已保存，主题分组和建议已更新。", { exact: true }).waitFor();
     assert.equal(performancePost.topic, "个人实战");
     await page.locator("#performance-tab-topics").click();
+    assert.match(await page.locator("#performance-topic-content").textContent(), /曝光合计.*贡献.*固定样本变化/);
     assert.match(await page.locator("#performance-conversion").textContent(), /哪些主题更容易带来关注/);
     assert.match(await page.locator("#performance-conversion").textContent(), /待核实/);
     assert.match(await page.locator("#performance-conversion").textContent(), /统计截止时间未知/);
@@ -271,6 +309,11 @@ async function main() {
     await page.locator("#performance-tab-account").click();
     assert.match(await page.locator("#performance-account-content").textContent(), /不等于账号净增/);
     assert.match(await page.locator("#performance-advice").textContent(), /如何验证：比较第 7 天/);
+    await page.locator("#performance-tab-peers").click();
+    assert.match(await page.locator("#performance-peer-content").textContent(), /公开同定位测试.*公开点赞合计.*未采集/);
+    assert.equal(await page.getByRole("heading", { name: "写法参考测试", exact: true }).count(), 0);
+    assert.match(await page.locator("#performance-peer-content").textContent(), /没有同行的曝光、停留、涨粉/);
+    await page.locator("#performance-data-settings > summary").click();
     await page.locator("#performance-sync").click();
     await page.getByText("已请求同步。保持 Chrome", { exact: false }).waitFor();
     assert.ok(writes.includes("/api/creator/performance-request-sync"));
@@ -278,6 +321,8 @@ async function main() {
     performanceError = true;
     await page.locator("#performance-refresh").click();
     await page.getByText("测试快照服务暂不可用", { exact: true }).waitFor();
+    assert.match(await page.locator("#performance-account-content").textContent(), /1,500.*340/);
+    assert.equal(await page.locator("#performance-comparison-content tbody tr").count(), 2);
     performanceError = false;
     await page.locator("#performance-refresh").click();
     await page.waitForFunction(() => !document.getElementById("performance-feedback").textContent);

@@ -11,6 +11,7 @@ from statistics import median
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
+from rednote_creator.performance_comparison import build_comparison
 from rednote_creator.performance_conversion import build_conversion
 from rednote_creator.performance_models import SettingsInput, SnapshotBatch, SyncResult
 
@@ -661,6 +662,7 @@ class PerformanceService:
                 "limitations": [],
                 "milestone_basis": MILESTONE_BASIS,
                 "conversion": build_conversion([], {}, current_time()),
+                "comparison": build_comparison([], {}),
             }
         identity = owner["creator_id"]
         histories: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -794,4 +796,5 @@ class PerformanceService:
             "limitations": limitations,
             "milestone_basis": MILESTONE_BASIS,
             "conversion": conversion,
+            "comparison": build_comparison(posts, histories),
         }

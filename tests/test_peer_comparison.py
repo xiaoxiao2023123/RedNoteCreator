@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rednote_creator import peer_comparison
+from rednote_creator import service as service_module
+from rednote_creator.database import Database
+from rednote_creator.peer_comparison import build_peer_comparison
+from rednote_creator.research import PROMPT_VERSION
+from rednote_creator.service import CreatorService
+
+
+@pytest.fixture
+def creator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CreatorService:
+    db = Database(tmp_path / "test.sqlite")
+    db.initialize()
+    service = CreatorService(db)
+    service.setup({"creator_id": "owner"})
+    monkeypatch.setattr(peer_comparison, "current_time",
+                        lambda: datetime(2025, 2, 1, tzinfo=UTC))
+    return service
+
+
+def post(note: str, author: str = "owner", **values: Any) -> dict[str, Any]:
+    return {"note_id": note, "creator_id": author, "title": note,
+            "content_type": "image", "published_at": "2025-01-25T00:00:00Z", **values}
+
+
+def report(service: CreatorService, relations: dict[str, str], *, owner: str = "owner",
+           version: str = PROMPT_VERSION) -> None:
+    service.db.conn.execute("CREATE TABLE IF NOT EXISTS research_jobs "
+                            "(owner_id TEXT,status TEXT,data_json TEXT)")
+    service.db.conn.execute("INSERT INTO research_jobs VALUES(?,?,?)", (
+        owner, "complete", json.dumps({"report": {"prompt_version": version, "peers": [
+            {"creator_id": key, "relation": value, "selection_reason": "合成正文依据"}
+            for key, value in relations.items()]}})))
+    service.db.conn.commit()
+
+
+def observe(service: CreatorService, monkeypatch: pytest.MonkeyPatch,
+            when: str, posts: list[dict[str, Any]]) -> None:
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return datetime.fromisoformat(when)
+    monkeypatch.setattr(service_module, "datetime", Clock)
+    service.ingest({"posts": posts})
+
+
+def test_only_latest_current_owner_report_confirms_comparable_peers(
+    creator: CreatorService,
+) -> None:
+    creator.ingest({"posts": [post("a"), post("b", "similar"), post("c", "reference"),
+                               post("d", "brand"), post("e", "unread")]})
+    report(creator, {"brand": "same_position"})
+    report(creator, {"similar": "same_position", "reference": "writing_reference",
+                     "brand": "not_comparable"})
+    report(creator, {"brand": "same_position"}, owner="other")
+    report(creator, {"brand": "same_position"}, version="legacy")
+    result = build_peer_comparison(creator)
+    assert [p["creator_id"] for p in result["confirmed"]] == ["similar"]
+    assert [p["creator_id"] for p in result["writing_references"]] == ["reference"]
+    assert [p["creator_id"] for p in result["excluded"]] == ["brand"]
+    assert [p["creator_id"] for p in result["pending"]] == ["unread"]
+
+
+def test_same_topic_without_body_confirmation_is_pending(creator: CreatorService) -> None:
+    creator.ingest({"posts": [post("a", title="AI日记"), post("b", "peer", title="AI日记")]})
+    result = build_peer_comparison(creator)
+    assert result["status"] == "needs_verification"
+    assert result["confirmed"] == []
+    assert result["pending"][0]["creator_id"] == "peer"
+
+
+def test_summary_retains_unknown_zero_and_matches_format_and_period(
+    creator: CreatorService,
+) -> None:
+    creator.ingest({"posts": [post("a", like_count=0), post("a2", like_count=10),
+                               post("missing"), post("b", "peer", like_count=4),
+                               post("video", "peer", content_type="video", like_count=999),
+                               post("old", "peer", published_at="2024-12-01T00:00:00Z"),
+                               post("undated", "peer", published_at=None)]})
+    report(creator, {"peer": "same_position"})
+    strata = build_peer_comparison(creator)["confirmed"][0]["strata"]
+    assert len(strata) == 1
+    assert strata[0]["own"]["posts"] == 3
+    assert strata[0]["own"]["metrics"]["likes"] == {"known_posts": 2, "total": 10, "median": 5}
+    assert strata[0]["own"]["metrics"]["collects"]["total"] is None
+    assert strata[0]["peer"]["posts"] == 1
+    assert strata[0]["peer"]["metrics"]["likes"]["median"] == 4
+
+
+def test_changes_use_two_actual_frames_fixed_intersection_and_do_not_fill_unknown(
+    creator: CreatorService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observe(creator, monkeypatch, "2025-01-26T00:00:00+00:00", [
+        post("a", like_count=1), post("b", "peer", like_count=10, collect_count=2),
+        post("removed", "peer", like_count=100)])
+    observe(creator, monkeypatch, "2025-01-27T00:00:00+00:00", [
+        post("a", like_count=0), post("b", "peer", like_count=15, collect_count=None),
+        post("new", "peer", like_count=500)])
+    report(creator, {"peer": "same_position"})
+    data = build_peer_comparison(creator)["confirmed"][0]["strata"][0]
+    change = data["peer_change"]
+    assert change["status"] == "available"
+    assert change["metrics"]["likes"] == {"posts": 1, "total_delta": 5, "median_delta": 5}
+    assert change["metrics"]["collects"]["total_delta"] is None
+    assert data["own_change"]["metrics"]["likes"]["total_delta"] == -1
+    rows = creator.db.conn.execute("SELECT metrics_json FROM creator_public_snapshots "
+                                   "WHERE note_id='b' ORDER BY observed_at").fetchall()
+    assert json.loads(rows[1][0]) == {"likes": 15}
+
+
+def test_legacy_posts_are_baselines_not_manufactured_history(creator: CreatorService) -> None:
+    with creator.db.conn:
+        for item in [post("a", like_count=0), post("b", "peer", like_count=1)]:
+            creator.db.conn.execute("INSERT INTO creator_posts VALUES(?,?,?)",
+                                    (item["note_id"], item["creator_id"], json.dumps(item)))
+    report(creator, {"peer": "same_position"})
+    data = build_peer_comparison(creator)["confirmed"][0]["strata"][0]
+    assert data["own"]["metrics"]["likes"]["total"] == 0
+    assert data["peer_change"]["status"] == "unknown"
+    count = creator.db.conn.execute("SELECT count(*) FROM creator_public_snapshots").fetchone()[0]
+    assert count == 0
+
+
+def test_repeated_single_timestamp_and_other_workspace_cannot_make_growth(
+    creator: CreatorService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = "2025-01-26T00:00:00+00:00"
+    observe(creator, monkeypatch, first, [post("a"), post("b", "peer", like_count=1)])
+    observe(creator, monkeypatch, first, [post("b", "peer", like_count=2)])
+    creator.setup({"creator_id": "another"})
+    observe(creator, monkeypatch, "2025-01-27T00:00:00+00:00", [post("b", "peer", like_count=9)])
+    creator.setup({"creator_id": "owner"})
+    report(creator, {"peer": "same_position"})
+    change = build_peer_comparison(creator)["confirmed"][0]["strata"][0]["peer_change"]
+    assert change["status"] == "unknown"
+
+
+def test_observations_rollback_with_bad_batch(creator: CreatorService) -> None:
+    creator.ingest({"posts": [post("a")]})
+    with pytest.raises(ValueError):
+        creator.ingest({"posts": [post("fresh", like_count=2), post("a", "imposter")]})
+    count = creator.db.conn.execute("SELECT count(*) FROM creator_public_snapshots").fetchone()[0]
+    assert count == 0
+
+
+def test_history_retention_is_bounded(
+    creator: CreatorService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(peer_comparison, "MAX_HISTORY", 2)
+    observe(creator, monkeypatch, "2024-01-01T00:00:00+00:00", [post("old", like_count=1)])
+    observe(creator, monkeypatch, "2025-01-25T00:00:00+00:00", [
+        post("a", like_count=1), post("b", like_count=2), post("c", like_count=3)])
+    rows = creator.db.conn.execute("SELECT note_id FROM creator_public_snapshots").fetchall()
+    assert len(rows) == 2
+    assert "old" not in [row[0] for row in rows]

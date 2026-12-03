@@ -60,3 +60,33 @@ export function conversionSummaryValue(summary, key) {
   if (!summary?.valid_count || summary[key] == null || !Number.isFinite(summary[key])) return '待核实';
   return summary[key].toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 }
+
+export function contentTypeLabel(value) {
+  return ({ image: '图文', video: '视频', text: '文字' })[value] || '体裁未知';
+}
+
+export function comparisonRows(report, { topic = '', contentType = '', window = 'latest' } = {}) {
+  const evidence = new Map((report?.posts || []).map((post) => [post.note_id, post]));
+  const posts = Array.isArray(report?.comparison?.posts) ? report.comparison.posts : report?.posts || [];
+  return posts.filter((post) => post.visibility !== 'private'
+    && (!topic || post.topic === topic) && (!contentType || (post.content_type || 'unknown') === contentType))
+    .map((post) => {
+      const current = window === 'latest' || window === 'current';
+      const milestone = post.milestones?.[window];
+      return { post, metrics: current ? post.metrics || {} : milestone?.metrics || {},
+        missing: current ? '未采集' : milestone?.status === 'pending' ? '尚未到观察窗口' : '该时点未采集',
+        conversion: evidence.get(post.note_id)?.conversion?.[current ? 'current' : `d${window}`] };
+    });
+}
+
+export function totalBasis(total) {
+  if (!total) return '尚无记录';
+  const time = total.as_of ? `截至 ${timeLabel(total.as_of)}`
+    : total.mixed_cutoffs && (total.as_of_start || total.as_of_end) ? `截止不齐：${timeLabel(total.as_of_start)} 至 ${timeLabel(total.as_of_end)}` : '统计截止时间未对齐 / 未提供';
+  return `${total.count || 0} 篇有值${total.missing_count ? ` · ${total.missing_count} 篇缺失` : ''} · ${time}`;
+}
+
+export function changeValue(key, metric) {
+  if (!metric?.count || metric.delta == null || !Number.isFinite(metric.delta)) return '不可比';
+  return `${metric.delta > 0 ? '+' : ''}${metricValue(key, metric.delta)}`;
+}

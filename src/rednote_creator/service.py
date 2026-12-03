@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
-from rednote_creator import activity
+from rednote_creator import activity, peer_comparison
 from rednote_creator.activity import publication_time
 from rednote_creator.analysis import (
     audience,
@@ -54,6 +54,7 @@ class CreatorService:
             CREATE TABLE IF NOT EXISTS creator_collection (
                 job_key TEXT PRIMARY KEY, task_id TEXT NOT NULL, queued_at TEXT NOT NULL);
         """)
+        peer_comparison.initialize(self)
         self.db.conn.commit()
         self.queue = TaskQueue(db)
 
@@ -116,6 +117,7 @@ class CreatorService:
     def ingest(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Validate the whole batch, then atomically upsert public evidence."""
         batch = IngestBatch.model_validate(payload)
+        observed_at = datetime.now(UTC).isoformat()
         post_count = interaction_count = 0
         with self.db.conn:
             if batch.profile:
@@ -124,8 +126,10 @@ class CreatorService:
                     self.db.conn.execute(
                         "INSERT INTO creator_workspace VALUES(1,?)", (batch.profile.creator_id,)
                     )
+            owner_id = (self.owner() or {}).get("creator_id", "")
             for post in batch.posts:
                 record = post.model_dump(mode="json")
+                peer_comparison.record_observation(self, owner_id, record, observed_at)
                 old = self.db.conn.execute(
                     "SELECT creator_id,data_json FROM creator_posts WHERE note_id=?",
                     (post.note_id,),
@@ -195,6 +199,7 @@ class CreatorService:
                     (event_id, interaction.note_id, _json(record)),
                 )
                 interaction_count += cursor.rowcount
+            peer_comparison.trim_history(self, owner_id, observed_at)
         planned = self.discover()
         return {
             "ok": True,
