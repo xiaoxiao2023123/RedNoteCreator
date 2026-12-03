@@ -12,7 +12,7 @@ LOCAL = ZoneInfo("Asia/Shanghai")
 BASIS = (
     "总量为已采集非私密稿件各自最新累计次数之和，不是当天新增、去重人数或完整账号历史。"
     "主题贡献按当前主题归类；归因关注合计不等于账号净增。"
-    "变化只比较首末真实观察日的共同稿件，同一指标须有已知且递增的截止时间；"
+    "账号和各主题分别比较自身首末真实观察日的共同稿件，同一指标须有已知且递增的截止时间；"
     "新增采集覆盖不作为增长，负变化可能来自平台修正。D1/D3/D7按原同稿龄窗口展示。"
 )
 
@@ -141,6 +141,14 @@ def build_comparison(
         grouped[post["topic"]].append(post)
     topics = []
     for topic, members in grouped.items():
+        member_ids = {post["note_id"] for post in members}
+        topic_daily = {}
+        for day, snapshots in daily.items():
+            selected = {
+                note: snapshot for note, snapshot in snapshots.items() if note in member_ids
+            }
+            if selected:
+                topic_daily[day] = selected
         contributions = _totals(members)
         for key, record in contributions.items():
             total = totals[key]["value"]
@@ -151,7 +159,7 @@ def build_comparison(
                 "post_count": len(members),
                 "content_types": sorted({p["content_type"] for p in members}),
                 "totals": contributions,
-                "change": _changes(members, days, daily),
+                "change": _changes(members, sorted(topic_daily), topic_daily),
             }
         )
     rows = [

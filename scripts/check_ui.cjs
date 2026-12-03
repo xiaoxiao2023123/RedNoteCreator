@@ -125,6 +125,12 @@ async function main() {
     };
     const publicMetrics = { likes: { known_posts: 2, total: 10, median: 5 }, collects: { known_posts: 0, total: null, median: null }, comments: { known_posts: 2, total: 0, median: 0 } };
     performanceFixture.peer_comparison = { status: "ready", period: { start: "2026-11-02T00:00:00Z", end: "2026-12-02T00:00:00Z", label: "近30天发布样本" }, confirmed: [{ creator_id: "synthetic-peer", display_name: "公开同定位测试", relation: "same_position", reason: "同为个人实践日记", strata: [{ content_type: "image", own: { posts: 2, metrics: publicMetrics }, peer: { posts: 2, metrics: publicMetrics }, own_change: { status: "unknown" }, peer_change: { status: "unknown" } }] }], writing_references: [{ display_name: "写法参考测试", relation: "writing_reference", reason: "身份不同" }], excluded: [{ display_name: "机构候选测试", reason: "定位不同" }], pending: [], limitations: ["公开样本不含同行私密后台；不同观察跨度不能排名"] };
+    performanceFixture.peer_comparison.owner_id = state.owner.creator_id;
+    performanceFixture.peer_comparison.confirmed[0].strata[0].peer_change = {
+      status: "available", from_observed_at: "2026-11-25T08:00:00Z", to_observed_at: "2026-11-28T08:00:00Z", mixed_intervals: true,
+      metrics: { likes: { posts: 2, total_delta: 5, median_delta: 2.5 } },
+      intervals: [{ note_id: "sample-a", title: "同行合成稿件A", from_observed_at: "2026-11-25T08:00:00Z", to_observed_at: "2026-11-27T08:00:00Z" }, { note_id: "sample-b", title: "同行合成稿件B", from_observed_at: "2026-11-26T08:00:00Z", to_observed_at: "2026-11-28T08:00:00Z" }],
+    };
     const unavailableConversion = { status: "excluded", per_1000: null, impressions: 1000, attributed_follows: 2, as_of: null, observed_at: "2026-12-02T08:00:00Z", age_hours: null, reason_codes: ["unknown_cutoff"], reason: "归因关注的统计截止时间未知", exposure_band: "1000_4999" };
     performancePost.conversion = { current: unavailableConversion, d1: { ...unavailableConversion, status: "available", per_1000: 2, as_of: "2026-11-26T09:00:00Z", age_hours: 25, reason_codes: [], reason: "" }, d3: unavailableConversion, d7: { ...unavailableConversion, status: "pending" } };
     const conversionTopic = { topic: "实践方法", content_type: "image", window: "current", post_count: 1, valid_count: 0, excluded_count: 1, excluded_reasons: [{ code: "unknown_cutoff", label: "统计截止时间未知", count: 1 }], impressions: 0, attributed_follows: 0, weighted_per_1000: null, median_per_1000: null, max_post_exposure_share: null, note_ids: [] };
@@ -313,6 +319,7 @@ async function main() {
     assert.match(await page.locator("#performance-peer-content").textContent(), /公开同定位测试.*公开点赞合计.*未采集/);
     assert.equal(await page.getByRole("heading", { name: "写法参考测试", exact: true }).count(), 0);
     assert.match(await page.locator("#performance-peer-content").textContent(), /没有同行的曝光、停留、涨粉/);
+    assert.match(await page.locator("#performance-peer-content").textContent(), /各稿观察起止不同.*统一期间.*逐稿观察区间.*同行合成稿件A.*同行合成稿件B/);
     await page.locator("#performance-data-settings > summary").click();
     await page.locator("#performance-sync").click();
     await page.getByText("已请求同步。保持 Chrome", { exact: false }).waitFor();

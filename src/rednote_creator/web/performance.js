@@ -266,8 +266,12 @@ function publicMetricCell(metric) {
 function publicChange(change, label) {
   const section = node('div', '', 'performance-public-change'); section.append(node('strong', label));
   if (change?.status !== 'available') { section.append(node('p', '尚无两次真实观察的固定样本，不显示变化。', 'subtle')); return section; }
-  section.append(node('p', `${timeLabel(change.from_observed_at)} → ${timeLabel(change.to_observed_at)}，只描述两次观察交集的公开计数变化。`, 'subtle'));
+  section.append(node('p', `各稿真实首末观察内的公开变化合计；最早观察 ${timeLabel(change.from_observed_at)}，最晚观察 ${timeLabel(change.to_observed_at)}。`, 'subtle'));
+  if (change.mixed_intervals) section.append(node('p', '各稿观察起止不同，这不是统一期间的账号增量，不能与另一账号按增量排名。', 'subtle'));
   for (const [key, metric] of Object.entries(change.metrics || {})) section.append(node('p', `${METRICS[key]?.[0] || key}：${metric.posts || 0} 篇，合计变化 ${metricValue(key, metric.total_delta)}，单篇变化中位数 ${metricValue(key, metric.median_delta)}`, 'subtle'));
+  const evidence = node('details'); evidence.append(node('summary', '逐稿观察区间'));
+  for (const interval of items(change.intervals)) evidence.append(node('p', `${interval.title || interval.note_id}：${timeLabel(interval.from_observed_at)} → ${timeLabel(interval.to_observed_at)}`, 'subtle'));
+  section.append(evidence);
   return section;
 }
 function renderPeerComparison() {
@@ -325,7 +329,7 @@ async function refresh(force = false) {
   loading = true; const generation = epoch; const identity = owner.creator_id;
   try {
     const data = await api('performance');
-    if (generation !== epoch || data.owner_id !== identity) return;
+    if (generation !== epoch || data.owner_id !== identity || (data.peer_comparison?.owner_id != null && data.peer_comparison.owner_id !== identity)) return;
     lastLoaded = Date.now(); render(data);
   } catch (error) { if (generation === epoch) feedback(failure(error), true); }
   finally { if (generation === epoch) loading = false; }

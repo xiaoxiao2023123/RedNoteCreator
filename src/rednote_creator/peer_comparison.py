@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import TYPE_CHECKING, Any
@@ -84,44 +85,63 @@ def _change(service: CreatorService, owner_id: str, creator_id: str,
             posts: list[dict[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {
         "status": "unknown", "from_observed_at": None, "to_observed_at": None,
-        "metrics": {name: {"posts": 0, "total_delta": None, "median_delta": None}
+        "mixed_intervals": False, "intervals": [],
+        "metrics": {name: {"posts": 0, "total_delta": None, "median_delta": None,
+                           "mixed_intervals": False, "intervals": []}
                     for name in METRICS},
     }
     if not posts:
         return result
-    ids = {post["note_id"] for post in posts}
+    titles = {post["note_id"]: str(post.get("title") or post["note_id"]) for post in posts}
     rows = service.db.conn.execute(
         "SELECT note_id,observed_at,metrics_json FROM creator_public_snapshots "
         "WHERE owner_id=? AND creator_id=? ORDER BY observed_at",
         (owner_id, creator_id),
     ).fetchall()
-    frames: dict[str, dict[str, Any]] = {}
+    histories: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
-        if row["note_id"] in ids:
-            frames.setdefault(row["observed_at"], {})[row["note_id"]] = json.loads(
-                row["metrics_json"])
-    if len(frames) < 2:
-        return result
-    first, last = min(frames), max(frames)
-    result.update(from_observed_at=first, to_observed_at=last)
+        if row["note_id"] in titles:
+            histories[row["note_id"]].append({
+                "observed_at": row["observed_at"], "metrics": json.loads(row["metrics_json"]),
+            })
+    all_intervals: dict[str, dict[str, str]] = {}
     for name in METRICS:
-        cohort = [note_id for note_id in frames[first].keys() & frames[last].keys()
-                  if name in frames[first][note_id] and name in frames[last][note_id]]
-        values = [frames[last][note_id][name] - frames[first][note_id][name]
-                  for note_id in cohort]
+        values = []
+        intervals = []
+        for note_id, history in sorted(histories.items()):
+            if len(history) < 2:
+                continue
+            first, last = history[0], history[-1]
+            if name not in first["metrics"] or name not in last["metrics"]:
+                continue
+            values.append(last["metrics"][name] - first["metrics"][name])
+            interval = {"note_id": note_id, "title": titles[note_id],
+                        "from_observed_at": first["observed_at"],
+                        "to_observed_at": last["observed_at"]}
+            intervals.append(interval)
+            all_intervals[note_id] = interval
         if values:
             result["status"] = "available"
-            result["metrics"][name] = {"posts": len(values), "total_delta": sum(values),
-                                        "median_delta": median(values)}
+            result["metrics"][name] = {
+                "posts": len(values), "total_delta": sum(values), "median_delta": median(values),
+                "intervals": intervals, "mixed_intervals": len({
+                    (i["from_observed_at"], i["to_observed_at"]) for i in intervals}) > 1,
+            }
+    if all_intervals:
+        result["intervals"] = list(all_intervals.values())
+        result["from_observed_at"] = min(i["from_observed_at"] for i in all_intervals.values())
+        result["to_observed_at"] = max(i["to_observed_at"] for i in all_intervals.values())
+        result["mixed_intervals"] = len({
+            (i["from_observed_at"], i["to_observed_at"]) for i in all_intervals.values()}) > 1
     return result
 
 
-def build_peer_comparison(service: CreatorService) -> dict[str, Any]:
+def build_peer_comparison(service: CreatorService, owner_id: str | None = None) -> dict[str, Any]:
     """No model invocation or qualification by shared topic; no popularity ranking."""
     now = current_time().astimezone(UTC)
     start = now - timedelta(days=30)
     result: dict[str, Any] = {
-        "status": "needs_verification", "period": {
+        "owner_id": None, "status": "needs_verification", "period": {
             "start": start.isoformat(), "end": now.isoformat(), "label": "近30天发布样本"},
         "scope_note": "仅比较同体裁、同发布区间的已采集公开赞藏评；不是曝光、涨粉或完整账号。",
         "confirmed": [], "writing_references": [], "pending": [], "pending_count": 0,
@@ -130,18 +150,29 @@ def build_peer_comparison(service: CreatorService) -> dict[str, Any]:
             "同定位来自当前账号最新已完成的现行版本正文报告，仍是基于少量样本的判断。",
             "各项合计与中位数只计已知值，未知不当零；公开计数采集时刻可能不同。",
             "公开指标观察时间为本机接收时间，不是平台指标截止时间；延迟回执可能滞后。",
-            "变化只用两个真实观察时点的固定作品交集，逐项列篇数；不代表整个账号增长。",
+            "变化只用每篇作品真实首末观察均已知的指标，逐项列篇数；不代表整个账号增长。",
+            "逐篇观察区间可能不同，汇总起止只是区间外边界；混合区间合计不是共同期间增长。",
             "自己与同行的观察起止时间可能不同，不按不同跨度的增量横向排名。",
             "旧数据没有采集时间，只能作为现状基线；不足两次观察时变化未知。",
             f"历史最多保留{HISTORY_DAYS}天、每工作区{MAX_HISTORY}条；每账号最多{MAX_SAMPLE}篇近期样本。",
             "即使同体裁和发布区间一致，稿龄、粉丝规模及流量来源也可能不同，不据此排名。",
         ],
     }
-    owner, own, peers, _ = service._data()
-    if not owner:
+    if owner_id is None:
+        owner_id = (service.owner() or {}).get("creator_id", "")
+    if not owner_id or not service.db.conn.execute(
+        "SELECT 1 FROM creator_profiles WHERE creator_id=?", (owner_id,),
+    ).fetchone():
         result["status"] = "no_owner"
         return result
-    owner_id = str(owner["creator_id"])
+    result["owner_id"] = owner_id
+    own: list[dict[str, Any]] = []
+    peers: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for post in service._rows("creator_posts"):
+        if post["creator_id"] == owner_id:
+            own.append(post)
+        else:
+            peers[post["creator_id"]].append(post)
     profiles = {p["creator_id"]: p for p in service._rows("creator_profiles")}
     relations = {item["creator_id"]: item for item in _latest_relations(service, owner_id)}
 

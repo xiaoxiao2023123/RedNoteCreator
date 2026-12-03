@@ -108,7 +108,10 @@ def test_changes_use_two_actual_frames_fixed_intersection_and_do_not_fill_unknow
     data = build_peer_comparison(creator)["confirmed"][0]["strata"][0]
     change = data["peer_change"]
     assert change["status"] == "available"
-    assert change["metrics"]["likes"] == {"posts": 1, "total_delta": 5, "median_delta": 5}
+    assert change["metrics"]["likes"]["posts"] == 1
+    assert change["metrics"]["likes"]["total_delta"] == 5
+    assert change["metrics"]["likes"]["median_delta"] == 5
+    assert not change["mixed_intervals"]
     assert change["metrics"]["collects"]["total_delta"] is None
     assert data["own_change"]["metrics"]["likes"]["total_delta"] == -1
     rows = creator.db.conn.execute("SELECT metrics_json FROM creator_public_snapshots "
@@ -161,3 +164,51 @@ def test_history_retention_is_bounded(
     rows = creator.db.conn.execute("SELECT note_id FROM creator_public_snapshots").fetchall()
     assert len(rows) == 2
     assert "old" not in [row[0] for row in rows]
+
+
+def test_individual_detail_observations_use_each_posts_real_endpoints(
+    creator: CreatorService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    creator.ingest({"posts": [post("own")]})
+    observations = [
+        ("2025-01-26T00:00:00+00:00", "a", 1),
+        ("2025-01-27T00:00:00+00:00", "b", 2),
+        ("2025-01-28T00:00:00+00:00", "a", 4),
+        ("2025-01-29T00:00:00+00:00", "b", 7),
+    ]
+    for when, note, likes in observations:
+        observe(creator, monkeypatch, when, [post(note, "peer", like_count=likes)])
+    observe(creator, monkeypatch, "2025-01-30T00:00:00+00:00",
+            [post("only-once", "peer", like_count=500)])
+    report(creator, {"peer": "same_position"})
+    data = build_peer_comparison(creator)
+    change = data["confirmed"][0]["strata"][0]["peer_change"]
+    metric = change["metrics"]["likes"]
+    assert change["status"] == "available" and change["mixed_intervals"]
+    assert metric["posts"] == 2 and metric["total_delta"] == 8 and metric["median_delta"] == 4
+    assert metric["mixed_intervals"]
+    assert change["from_observed_at"] == observations[0][0]
+    assert change["to_observed_at"] == observations[3][0]
+    assert metric["intervals"] == [
+        {"note_id": "a", "title": "a", "from_observed_at": observations[0][0],
+         "to_observed_at": observations[2][0]},
+        {"note_id": "b", "title": "b", "from_observed_at": observations[1][0],
+         "to_observed_at": observations[3][0]},
+    ]
+
+
+def test_explicit_owner_stays_fixed_after_workspace_switch(creator: CreatorService) -> None:
+    creator.ingest({"posts": [post("a", like_count=1), post("b", "peer", like_count=3),
+                               post("other-note", "another", like_count=999)]})
+    report(creator, {"peer": "same_position"})
+    creator.setup({"creator_id": "another"})
+    report(creator, {"peer": "not_comparable"}, owner="another")
+    fixed = build_peer_comparison(creator, owner_id="owner")
+    assert fixed["owner_id"] == "owner"
+    assert fixed["confirmed"][0]["strata"][0]["own"]["metrics"]["likes"]["total"] == 1
+    current = build_peer_comparison(creator)
+    assert current["owner_id"] == "another"
+    assert not current["confirmed"] and current["excluded"][0]["creator_id"] == "peer"
+    empty = build_peer_comparison(creator, owner_id="")
+    assert empty["status"] == "no_owner" and empty["owner_id"] is None
+    assert not empty["confirmed"] and not empty["pending"]

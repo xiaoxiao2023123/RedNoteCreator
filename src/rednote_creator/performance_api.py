@@ -26,7 +26,14 @@ def create_performance_router(service: CreatorService) -> APIRouter:
 
     @router.get("/performance")
     def report() -> dict[str, Any]:
-        return {**performance.report(), "peer_comparison": build_peer_comparison(service)}
+        # Keep account, sync status and peer evidence in one read snapshot during switches.
+        with service.db.conn:
+            service.db.conn.execute("BEGIN")
+            data = performance.report()
+            data["peer_comparison"] = build_peer_comparison(
+                service, owner_id=data["owner_id"] or ""
+            )
+            return data
 
     @router.get("/performance-sync")
     def sync() -> dict[str, Any]:

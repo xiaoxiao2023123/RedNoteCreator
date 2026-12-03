@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -389,6 +390,31 @@ def test_routes_reject_invalid_inputs_and_preserve_api_shape(subject: Performanc
     assert (
         client.post("/api/creator/performance-settings", json={"enabled": False}).status_code == 200
     )
+
+
+@pytest.mark.parametrize("switch_at", ["report", "sync_status"])
+def test_report_keeps_one_account_snapshot_during_concurrent_switch(
+    subject: PerformanceService, monkeypatch: pytest.MonkeyPatch, switch_at: str,
+) -> None:
+    original = getattr(PerformanceService, switch_at)
+
+    def switch_then_return(instance: PerformanceService) -> dict[str, Any]:
+        before = original(instance) if switch_at == "report" else None
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(instance.service.setup, {"creator_id": "other"}).result(timeout=5)
+        return before if before is not None else original(instance)
+
+    monkeypatch.setattr(PerformanceService, switch_at, switch_then_return)
+    app = FastAPI()
+    app.include_router(create_performance_router(subject.service))
+    with TestClient(app) as client:
+        response = client.get("/api/creator/performance")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["owner_id"] == data["sync"]["owner_id"] == "owner"
+    assert data["peer_comparison"]["owner_id"] == "owner"
+    current = subject.service.owner()
+    assert current is not None and current["creator_id"] == "other"
 
 
 def test_partial_receipt_explains_bounded_coverage_and_rejections(

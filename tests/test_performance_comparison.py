@@ -71,7 +71,46 @@ def test_changes_use_only_shared_notes_not_new_coverage_or_missing_endpoints() -
     assert metric["before"] == 100 and metric["after"] == 150
     assert metric["excluded_reasons"] == {"missing_at_start": 1, "missing_at_end": 1}
     assert change["from_day"] == "2026-01-01" and change["to_day"] == "2026-01-04"
-    assert result["topics"][1]["change"]["status"] == "insufficient"
+    assert result["topics"][1]["change"]["status"] == "baseline"
+
+
+def test_new_topic_uses_its_own_observation_range_and_fixed_endpoint_cohort() -> None:
+    second_day = "2026-01-02T03:00:00+00:00"
+    old_topic = post("a", 100, FIRST, observed_at=FIRST)
+    first = post("b", 10, second_day, observed_at=second_day, topic="新主题")
+    last = post("b", 30, topic="新主题")
+    added = post("c", 99, topic="新主题")
+    result = build_comparison(
+        [old_topic, last, added], {"a": [old_topic], "b": [first, last], "c": [added]}
+    )
+    assert result["account"]["change"]["from_day"] == "2026-01-01"
+    assert result["account"]["change"]["status"] == "insufficient"
+    topic = next(item for item in result["topics"] if item["topic"] == "新主题")
+    change = topic["change"]
+    assert change["status"] == "available"
+    assert change["from_day"] == "2026-01-02" and change["to_day"] == "2026-01-04"
+    assert change["from_observed_at"] == second_day and change["to_observed_at"] == LAST
+    assert change["metrics"]["views"]["delta"] == 20
+    assert change["metrics"]["views"]["count"] == 1
+    assert change["metrics"]["views"]["excluded_reasons"] == {"missing_at_start": 1}
+
+
+def test_topic_range_ignores_later_other_topic_and_still_requires_known_cutoffs() -> None:
+    second_day, later_day = "2026-01-02T03:00:00+00:00", "2026-01-05T03:00:00+00:00"
+    old_topic = post("a", 100, FIRST, observed_at=FIRST)
+    other_latest = post("a", 150, later_day, observed_at=later_day)
+    first = post("b", 10, second_day, observed_at=second_day, topic="新主题")
+    last = post("b", 30, None, topic="新主题")
+    result = build_comparison(
+        [other_latest, last], {"a": [old_topic, other_latest], "b": [first, last]}
+    )
+    assert result["account"]["change"]["to_day"] == "2026-01-05"
+    change = next(item["change"] for item in result["topics"] if item["topic"] == "新主题")
+    assert change["from_day"] == "2026-01-02" and change["to_day"] == "2026-01-04"
+    assert change["to_observed_at"] == LAST
+    assert change["status"] == "insufficient"
+    assert change["metrics"]["views"]["delta"] is None
+    assert change["metrics"]["views"]["excluded_reasons"] == {"unknown_cutoff": 1}
 
 
 def test_unknown_equal_and_reversed_cutoffs_do_not_invent_growth() -> None:
