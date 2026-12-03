@@ -90,10 +90,20 @@ async function main() {
     let fixture = { owner: null, coverage: {}, tasks: [], report: {} };
     const modelsCatalog = [{ id: "deepseek-flash", name: "DeepSeek-V4.1-Flash" }, { id: "deepseek-v4-pro", name: "DeepSeek-V4-Pro" }];
     let modelSettings = { provider: "deepseek", base_url: "https://api.deepseek.com", model: "deepseek-flash", settings_saved: false, configured: false, has_api_key: false, providers: [], models_catalog: modelsCatalog, auto_analyze: true };
+    const ownSamples = Array.from({ length: 7 }, (_, index) => ({ ...post, title: `自己的定位样本 ${index + 1}`, source_id: `own:${index + 1}`, role: "own", creator_name: "测试博主", has_body: index < 5, detail_read: index < 5, sample_reason: index < 5 ? `真实最近第 ${index + 1} 篇` : "历史标题分组代表", title_group: index < 5 ? "工作日记" : index === 5 ? "工具实践" : "标题线索不足", title_group_id: index < 5 ? "diary" : index === 5 ? "tools" : "insufficient" }));
+    const peerSamples = Array.from({ length: 4 }, (_, index) => ({ ...post, title: `同行对照样本 ${index + 1}`, source_id: `peer:${index + 1}`, role: "peer", creator_name: `测试同行 ${Math.floor(index / 2) + 1}`, has_body: false, detail_read: false, sample_reason: "近期同行对照", title_group: "工具实践", title_group_id: "tools" }));
+    const titleOverview = { observed_title_count: 12, total_post_count: 13, group_count: 5, shown_group_count: 3, omitted_group_count: 2, omitted_title_count: 2, truncated: true, groups: [
+      { id: "diary", label: "工作日记", count: 6, selected_count: 5, representative_titles: ["一天的工作记录"] },
+      { id: "tools", label: "工具实践", count: 3, selected_count: 1, representative_titles: ["<img src=x onerror=alert(1)> 合成标题"] },
+      { id: "insufficient", label: "标题线索不足", count: 1, selected_count: 1, representative_titles: ["随记"] },
+    ], limitations: ["标题规则不等于语义理解，不能代表全部历史。"] };
+    delete peerSamples[0].sample_reason; delete peerSamples[0].title_group;
+    let recentOwnLimit = 5;
     let researchFixture = {
-      prompt_version: "6", strategy: "representative", ready: false, message: "选中的作品正文尚不完整", job: null, automation: { status: "off", message: "保存配置后开始首轮" },
-      coverage: { own_posts: 12, own_bodies: 1, peer_posts: 8, peer_bodies: 0, peer_creators: 2 },
-      sample: [{ ...post, source_id: "own:1", role: "own", creator_name: "测试博主", has_body: true, detail_read: true }, { ...post, source_id: "peer:1", role: "peer", creator_name: "测试同行", has_body: false, detail_read: false }],
+      prompt_version: "7", strategy: "representative", ready: false, message: "新增定位样本需要补读", job: null, automation: { status: "off", message: "保存配置后开始首轮" },
+      revision_source_ids: ["own:1", "own:2"], title_overview: titleOverview,
+      coverage: { own_posts: 7, own_bodies: 5, own_details: 5, own_required_bodies: 5, peer_posts: 4, peer_bodies: 0, peer_creators: 2 },
+      sample: [...ownSamples, ...peerSamples],
     };
     let performanceError = false;
     let holdNextPerformance = false, releasePerformance, notifyPerformanceHeld, notifyPerformanceReleased;
@@ -145,13 +155,14 @@ async function main() {
       { action: "结尾只提一个具体问题", reason: "缩小反馈范围", evidence: [reference], peer_example: null, benefit: "得到可用于下篇的需求", validation: "记录有具体任务的评论" },
     ], title_options: ["实测：让工具处理重复任务", "一次重复任务的工具试验"], opening: "先从一个重复任务开始。", outline: ["输入", "步骤", "结果"], closing: "试着用自己的任务验证。", audience: [{ segment: "希望复现工作流的人", reason: "正文提供任务步骤", validation: "观察评论是否询问输入条件" }], experiment: "下一篇补充版本信息，对照具体提问变化" };
     const reportFixture = {
-      prompt_version: "6", legacy_format: false,
+      prompt_version: "7", legacy_format: false, title_overview: structuredClone(titleOverview),
       positioning: { summary: "深度测试：具体任务里的工具实测", identity: "以亲历任务为线索的个人创作者", readers: "寻找真实工作过程的实践者", distinctive_value: "保留尝试与失败条件", mainline: "用工作日记串起工具实践", evidence: [reference] },
       own_content: [{ source_id: "own:1", main_point: "工具解决具体任务", structure: "问题—步骤—验证", strength: "案例明确", weakness: "未写失败条件" }],
       peers: [{ creator_id: "peer", relation: "writing_reference", selection_reason: "分步表达适合参考，但机构教程与个人日记的身份和读者诉求不同", selection_evidence: [reference, peerReference], summary: "同行使用分步演示", similarities: ["都谈工具"], differences: ["对方列出输入条件"], learn: [{ action: "在演示前列出输入条件", reason: "帮助读者复现", evidence: [peerReference] }], sources: "未披露原始资料，不能确认" }],
       revisions: [revision, { ...revision, source_id: "own:2", diagnosis: "第二篇只改开头", changes: [{ ...revision.changes[0], action: "开头补一个工作场景", peer_example: null }] }],
       limitations: ["仅合成样本，不能代表整个账号"], sources: [{ ...post, source_id: "own:1", creator_name: "测试博主", role: "own" }, { ...post, title: "上一份工作日记", source_id: "own:2", creator_name: "测试博主", role: "own" }, { ...post, title: "同行的输入条件演示", source_id: "peer:1", creator_name: "测试同行", role: "peer" }], model: "deepseek-flash", provider: "deepseek", generated_at: "2026-12-02T04:00:00Z", usage: { total_tokens: 1200 },
     };
+    reportFixture.sources.push(...ownSamples.slice(2).map((sample) => ({ ...sample, role: "own" })), ...peerSamples.slice(2).map((sample) => ({ ...sample, role: "peer" })));
     reportFixture.peers.unshift({ ...reportFixture.peers[0], creator_id: "company", relation: "not_comparable", selection_reason: "机构技术稿与个人日记的身份和表达不同", selection_evidence: [reference, { source_id: "peer:2", quote: "机构技术方法" }] });
     reportFixture.sources.push({ ...post, source_id: "peer:2", creator_name: "机构候选", role: "peer" });
     page.on("pageerror", (error) => errors.push(error.message));
@@ -237,7 +248,12 @@ async function main() {
             return response;
           }
         }
-        if (url.pathname.endsWith("/research-select")) { researchFixture.strategy = request.postDataJSON().strategy; body = researchFixture; }
+        if (url.pathname.endsWith("/research-select")) {
+          const strategy = request.postDataJSON().strategy;
+          const selectedOwn = strategy === "recent" ? ownSamples.slice(0, recentOwnLimit) : ownSamples;
+          researchFixture = { ...researchFixture, strategy, sample: [...selectedOwn, ...peerSamples], coverage: { ...researchFixture.coverage, own_posts: selectedOwn.length, own_bodies: Math.min(5, selectedOwn.length), own_details: Math.min(5, selectedOwn.length), own_required_bodies: Math.min(5, selectedOwn.length) }, message: strategy === "recent" && recentOwnLimit < 5 ? "只有 4 篇有可靠日期，未使用未知日期填充最近发稿" : "新增定位样本需要补读", title_overview: { ...titleOverview, groups: titleOverview.groups.map((group) => ({ ...group, selected_count: strategy === "recent" ? group.id === "diary" ? selectedOwn.length : 0 : group.selected_count })) } };
+          body = researchFixture;
+        }
         if (url.pathname.endsWith("/research-prepare")) {
           researchFixture = { ...researchFixture, ready: true, message: "测试样本正文已准备", sample: researchFixture.sample.map((item) => ({ ...item, has_body: true, detail_read: true })) };
           body = { queued: 0, task_ids: [], message: "测试样本正文已准备" };
@@ -440,7 +456,18 @@ async function main() {
     await page.locator("#sample-controls > summary").click();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
     await page.locator("#research-refresh").click();
-    await page.getByText("本次选中 2 篇，其中 1 篇有正文。", { exact: false }).waitFor();
+    await page.getByText("本次选中 11 篇，其中 5 篇有正文。", { exact: false }).waitFor();
+    assert.match(await page.locator("#research-sampling-plan").textContent(), /最近 5 篇.*最多 2 篇.*最多 11 篇/);
+    assert.match(await page.locator("#research-revision-targets").textContent(), /改稿目标：2 篇/);
+    assert.match(await page.locator("#research-title-groups-summary").textContent(), /12 个标题、5 个规则组/);
+    assert.match(await page.locator("#research-title-groups-content").textContent(), /本次选中 5 篇.*标题线索不足.*省略 2 组/);
+    assert.match(await page.locator("#research-sample-list").textContent(), /选中理由：历史标题分组代表.*标题分组：工具实践/);
+    assert.equal(await page.locator("#research-sample-list .sample-row").count(), 11);
+    assert.equal(await page.locator("#research-title-groups-content img").count(), 0);
+    const peerSampleText = await page.locator("#research-sample-list .sample-row").nth(7).textContent();
+    assert.match(peerSampleText, /近期活跃同行正文对照/);
+    assert.equal(peerSampleText.includes("标题分组：未提供"), false);
+    assert.match(await page.locator("#research-disclosure").textContent(), /历史标题分组摘要.*最多 12 组/);
     assert.equal(await page.locator("#model-base-field").isVisible(), false);
     assert.equal(await page.locator("#model-provider").inputValue(), "");
     assert.equal(await page.locator("#model-name").inputValue(), "");
@@ -454,10 +481,18 @@ async function main() {
     await page.locator("#research-strategy").selectOption("recent");
     await page.waitForFunction(() => !document.getElementById("research-strategy").disabled);
     assert.equal(researchFixture.strategy, "recent");
+    assert.match(await page.locator("#research-sampling-plan").textContent(), /最近最多 5 篇.*日期不足.*最多 9 篇/);
+    assert.equal(await page.locator("#research-sample-list .sample-row").count(), 9);
+    assert.match(await page.locator("#research-revision-targets").textContent(), /改稿目标：2 篇/);
+    assert.match(await page.locator("#research-title-groups-content").textContent(), /工具实践 · 3 篇 · 本次选中 0 篇/);
+    recentOwnLimit = 4;
     const selectionCount = writes.filter((url) => url.endsWith("/research-select")).length;
     await page.locator("#research-resample").click();
     await page.waitForFunction(() => !document.getElementById("research-resample").disabled);
     assert.equal(writes.filter((url) => url.endsWith("/research-select")).length, selectionCount + 1);
+    assert.equal(await page.locator("#research-sample-list .sample-row").count(), 8);
+    assert.match(await page.locator("#research-ready").textContent(), /只有 4 篇有可靠日期/);
+    assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
     assert.equal(writes.filter((url) => url.endsWith("/research-prepare")).length, 0);
     await page.locator("#model-provider").selectOption("deepseek");
     assert.equal(await page.locator("#model-name").inputValue(), "");
@@ -514,18 +549,20 @@ async function main() {
     await page.locator("#research-refresh").click();
     await page.getByText("模型分析进行中", { exact: true }).waitFor();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
-    researchFixture.job = { ...researchFixture.job, status: "complete", prompt_version: "5", report: { ...reportFixture, prompt_version: "5", legacy_format: true } };
+    researchFixture.job = { ...researchFixture.job, status: "complete", prompt_version: "6", report: { ...reportFixture, prompt_version: "6", legacy_format: true } };
     await page.locator("#research-refresh").click();
     await page.getByText("旧版报告，需要重新生成", { exact: true }).waitFor();
     assert.equal(await page.locator(".research-positioning").count(), 0);
     assert.equal(await page.locator(".research-revision").count(), 0);
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
-    researchFixture.job = { ...researchFixture.job, prompt_version: "6", report: reportFixture };
+    researchFixture.job = { ...researchFixture.job, prompt_version: "7", stale: true, report: reportFixture };
     researchFixture.automation = { status: "complete", message: "首轮报告完成" };
     await page.locator("#research-refresh").click();
     await page.getByText("深度测试：具体任务里的工具实测", { exact: true }).waitFor();
+    assert.match(await page.locator("#research-status").textContent(), /尚未分析新增样本.*选样本身不会付费/);
     assert.match(await page.locator("#research-report").textContent(), /受众假设，需用实际浏览和互动反馈验证/);
     assert.match(await page.locator("#research-report").textContent(), /建议稿，不代表已经发生的真实经历/);
+    assert.match(await page.locator("#research-report").textContent(), /本报告冻结的标题分组选样范围.*本次选中 5 篇/);
     assert.equal(await page.locator(".research-revision").count(), 2);
     assert.deepEqual(await page.locator(".research-revision").evaluateAll((cards) => cards.map((card) => card.querySelectorAll(".research-change").length)), [3, 1]);
     assert.equal(await page.locator(".research-own-evidence").evaluate((element) => element.open), false);

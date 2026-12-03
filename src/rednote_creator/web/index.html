@@ -33,7 +33,7 @@
           <label>模型<select id="model-name" required disabled><option value="">请选择模型</option></select></label>
           <label id="model-base-field" class="wide" hidden>自定义服务地址<input id="model-base" type="url" spellcheck="false" value=""></label>
           <label class="wide">API Key<input id="model-key" type="password" disabled autocomplete="new-password" spellcheck="false" placeholder="输入 API Key"><small id="model-key-hint">选择服务后填写你自己的 API Key，再读取模型列表并明确选择一个模型。密钥仅在本机保存。</small></label>
-          <p class="wide muted">首次配置由你明确选择服务商、模型并填写自己的 API Key（本机 Ollama 可留空）。保存后会自动补齐少量样本，并用所选模型完成首轮分析。作品标题、正文、作者信息与创作方向会发送给该服务，可能产生模型用量费用。失败后由你手动重试。</p><div class="wide button-row"><button id="model-save" type="submit">保存并开始分析</button><button id="model-catalog" class="secondary" type="button">刷新模型列表</button><button id="model-test" class="secondary" type="button">测试已保存的连接</button></div>
+          <p class="wide muted">首次配置由你明确选择服务商、模型并填写自己的 API Key（本机 Ollama 可留空）。保存后会自动补齐少量样本，并用所选模型完成首轮分析。作品标题、正文、作者信息、创作方向与历史标题分组摘要（最多 12 组代表标题及数量）会发送给该服务，可能产生模型用量费用。失败后由你手动重试。</p><div class="wide button-row"><button id="model-save" type="submit">保存并开始分析</button><button id="model-catalog" class="secondary" type="button">刷新模型列表</button><button id="model-test" class="secondary" type="button">测试已保存的连接</button></div>
         </form>
         <p id="model-status" class="muted" role="status">正在读取模型设置…</p>
     </section>
@@ -42,10 +42,12 @@
       <p class="eyebrow">读作品，再给具体建议</p><h2>深度创作报告</h2>
       <p class="muted">先解释同行为何入选及可比范围，再提炼你的账号定位。改稿只聚焦有可靠发布时间的最近两篇，每篇最多三条建议，说明原因、同行做法与适用优势。</p>
 
-      <p id="automation-status" class="automation-status" role="status" aria-live="polite">正在读取自动分析进度…</p><details id="sample-controls" class="group"><summary>本次样本与补读进度</summary><h3>少量正文样本</h3><label>取样方式<select id="research-strategy"><option value="representative">代表性抽样</option><option value="recent">最近发稿</option></select></label><p class="muted">自己选真实最近的 2 篇，再按取样方式补 1 篇；同行选 2 位各 2 篇，最多 7 篇；模型分析已取得的正文。样本只提供初步理解，不代表全部历史。重新选样不会再次调用模型；需要更新报告时可手动重新分析。</p><p id="research-coverage" class="muted">正在检查正文覆盖…</p>
+      <p id="automation-status" class="automation-status" role="status" aria-live="polite">正在读取自动分析进度…</p><details id="sample-controls" class="group"><summary>定位样本、改稿目标与补读进度</summary><h3>定位要读哪些作品</h3><label>定位取样方式<select id="research-strategy"><option value="representative">最近 5 篇 + 历史分组代表</option><option value="recent">仅最近 5 篇</option></select></label><p id="research-sampling-plan" class="muted">默认以真实最近 5 篇为基础，再从标题分组补最多 2 篇历史代表，自己最多 7 篇；日期不足时未知日期作品只作定位补充，不算最近发稿。同行最多 2 人各 2 篇，合计最多 11 篇。只使用已采集作品，不能代表全部历史。</p><p id="research-coverage" class="muted">正在检查正文覆盖…</p>
+        <div id="research-revision-targets" class="group"><p class="subtle">定位可以参考更多作品；改稿仍只针对已采集且发布时间可靠的最近两篇，每篇最多三条。</p></div>
+        <details id="research-title-groups" class="group"><summary id="research-title-groups-summary">标题分组覆盖</summary><p class="subtle">标题只用于分组和选样，可能分错或遗漏；账号定位需要阅读正文，不能把标题分组当成准确语义分类。</p><div id="research-title-groups-content"></div></details>
         <p class="muted">每篇正文最多使用前 5000 字符；“已有正文”不代表已阅读图片、视频画面或声音。未取得的内容会列为证据缺口。</p>
-        <details id="research-sample"><summary>查看将用于分析的作品与正文状态</summary><div id="research-sample-list"></div></details>
-        <p class="muted">补读期间样本固定，刷新只更新正文和任务状态。发布新作品后，可以点击“重新选样”；重新选样或切换策略不会重新调用模型。</p>
+        <details id="research-sample"><summary>查看定位样本、选中理由与正文状态</summary><div id="research-sample-list"></div></details>
+        <p class="muted">补读期间样本固定，刷新只更新正文和任务状态。发布新作品后可以“重新选样”；新选中的作品可能需要补读。选样和切换策略本身不会调用付费模型，也不会改写已有报告。</p>
         <div class="button-row"><button id="research-prepare" class="secondary" type="button">补读代表作品</button><button id="research-resample" class="secondary" type="button">重新选样</button><button id="research-refresh" class="secondary" type="button">刷新状态</button></div>
         <p class="muted">同行默认仅选有已知发布时间、且近 30 天发布过作品的账号；日期未知不视为活跃。</p><p id="research-ready" class="muted"></p>
       </details>

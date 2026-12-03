@@ -8,6 +8,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from rednote_creator.sampling import MAX_OWN_SAMPLES
+
 
 class ReportModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -114,7 +116,7 @@ class LatestReading(ReportModel):
 
 class ResearchReport(ReportModel):
     positioning: Positioning
-    own_content: list[ContentReading] = Field(min_length=1, max_length=3)
+    own_content: list[ContentReading] = Field(min_length=1, max_length=MAX_OWN_SAMPLES)
     peers: list[PeerReading] = Field(default_factory=list, max_length=2)
     revisions: list[LatestReading] = Field(default_factory=list, max_length=2)
     limitations: list[str] = Field(min_length=1, max_length=8)
@@ -318,6 +320,12 @@ SYSTEM_PROMPT = """你是小红书内容编辑，为创作者做少量样本的�
 你只能分析选中作品的标题和正文。没有读到图片、声音、视频画面，不能声称看过完整视频。
 样本不是全部历史。未知发布时间不冒充最新。body为空只能描述标题线索，不可编造正文。
 不要用算法标签把生活随笔硬判为技术教程；按内容实际服务的读者需求判断。
+positioning综合自己的全部已提供正文，不只看改稿目标的两篇；定位样本优先覆盖近五篇，
+代表策略再按历史标题组补少量作品。title_overview只是已采集标题的规则分组与选样线索，
+不是模型主题结论，更不是未读正文的证据；不能直接把组名当账号定位。
+区分近期状态、长期反复出现的主线和偶发主题；近五篇高度相似时说明样本集中，
+不要把一时情绪概括成稳定人设。历史代表作只佐证它实际支持的主题，不因一篇旧稿定义整个账号。
+标题与正文冲突时以正文为准，长期定位证据不足则明确暂定；不推断未提供的内容。
 positioning是账号定位的综合短结论，不是逐篇内容清单：
 identity一句话说明以什么身份创作；readers说明服务哪种内容需求；distinctive_value说明
 个人视角和有证据的独特价值（不声称全平台唯一）；mainline建议一条贯穿不同主题的主线。
@@ -333,7 +341,7 @@ summary说明同行在做什么；learn说明哪种具体写法有用、为何�
 sources只写正文明确披露的论文/机构/资料名称并关联样本；未披露来源写未知。
 没有peer作品时peers为空，不能虚构同行。只比较提供的近30天活跃证据账号。
 revisions只按数据包revision_source_ids的顺序输出，这是已采集账号历史中真实日期最新的
-最多两篇，不是代表样本中的任意两篇。第三篇代表稿只参与定位，不输出它的改稿。
+最多两篇，不是代表样本中的任意两篇。其他自己的样本只参与定位，不输出它们的改稿。
 revision_source_ids为空时revisions必须为空；不能用未知日期或代表稿补齐到两篇。
 每篇changes只给1至3条，按重要性排序。每条必须说明action改哪里怎么改、reason为什么改、
 benefit预计改善什么、validation如何验证，且evidence包含该目标作品的原句。

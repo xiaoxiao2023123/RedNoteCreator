@@ -133,8 +133,10 @@ def create_app(data_dir: str | Path | None = None, *, task_interval_seconds: int
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
             "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
         )
-        if request.url.path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-store"
+        # Updated HTML and modules must be revalidated together after a local upgrade.
+        response.headers["Cache-Control"] = (
+            "no-store" if request.url.path.startswith("/api/") else "no-cache"
+        )
         return response
 
     @app.get("/api/health")

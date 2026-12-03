@@ -15,6 +15,7 @@ let loadingGeneration = null;
 let submitting = false;
 let renderedJob = "";
 let ownerGeneration = 0;
+let currentOwnerId;
 let currentCatalog = [];
 let modelBusy = true;
 
@@ -46,6 +47,11 @@ function sourceLink(source, fallback = "未找到对应来源") {
   const element = node(url ? "a" : "span", source?.title || source?.source_id || fallback);
   if (url) { element.href = url; element.target = "_blank"; element.rel = "noopener noreferrer"; }
   return element;
+}
+function sampleExplanation(sample) {
+  const reason = sample.sample_reason || (sample.role === "peer" ? "近期活跃同行正文对照" : "未提供");
+  const group = sample.title_group ? ` · 标题分组：${sample.title_group}` : sample.role === "own" ? " · 标题分组：未提供" : "";
+  return `选中理由：${reason}${group}`;
 }
 function citations(items, sources) {
   const container = node("div", "", "research-citations");
@@ -188,10 +194,16 @@ function renderReport(report, job, currentVersion) {
     }
     output.append(own);
   }
+  if (report.title_overview) {
+    const overview = disclosure("本报告冻结的标题分组选样范围");
+    overview.append(node("p", "这是生成这份报告时的选样摘要，不会随当前选样变化。标题只帮助选样，定位结论以报告引用的正文为依据。", "subtle"), titleOverviewContent(report.title_overview)); output.append(overview);
+  }
   const limits = disclosure("报告范围与全部来源");
   limits.append(list(report.limitations), node("h4", `引用的 ${sources.size} 篇来源作品`));
   for (const source of sources.values()) {
-    const row = node("p"); row.append(node("span", `${source.role === "own" ? "自己" : "同行"} · ${source.creator_name || ""} · `), sourceLink(source)); limits.append(row);
+    const row = node("p"); row.append(node("span", `${source.role === "own" ? "自己" : "同行"} · ${source.creator_name || ""} · `), sourceLink(source));
+    row.append(node("small", ` · ${sampleExplanation(source)}`));
+    limits.append(row);
   }
   output.append(limits);
 }
@@ -216,28 +228,62 @@ function updateRunButton() {
   $("research-run").disabled = modelBusy || submitting || waitingModel || running || !research?.ready || !settings?.configured || dirty;
   $("research-run").textContent = waitingModel ? "等待其他分析完成" : running ? "模型分析进行中" : research?.job?.status === "failed" || automation?.status === "failed" ? "手动重试分析" : "重新分析";
   const destination = settings?.settings_saved ? modelLabel(settings.model) : "你明确选择并保存的模型服务";
-  $("research-disclosure").textContent = `首轮分析会将所选作品的标题、正文、作者信息和创作方向发送至 ${destination}，可能产生服务商费用。刷新页面不会重复调用模型；失败后需手动重试。${dirty ? "当前编辑尚未保存。" : ""}`;
+  $("research-disclosure").textContent = `首轮分析会将所选作品的标题、正文、作者信息、创作方向与历史标题分组摘要（最多 12 组代表标题及数量）发送至 ${destination}，可能产生服务商费用。刷新页面不会重复调用模型；失败后需手动重试。${dirty ? "当前编辑尚未保存。" : ""}`;
 }
 
-function renderResearch(data) {
-  research = data;
-  $("research-strategy").value = data.strategy || "representative";
-  const c = data.coverage || {};
-  const sample = rows(data.sample);
+function titleOverviewContent(overview) {
+  const content = node("div");
+  if (!overview) { content.append(node("p", "尚未提供标题分组摘要。", "subtle")); return content; }
+  content.append(node("p", `已见 ${overview.observed_title_count || 0} 个标题，来自 ${overview.total_post_count || 0} 篇已采集作品；分成 ${overview.group_count || 0} 个规则组，当前展示 ${overview.shown_group_count ?? rows(overview.groups).length} 组。`, "subtle"));
+  for (const group of rows(overview.groups)) {
+    const row = node("div", "", "group");
+    row.append(node("strong", `${group.label || "未命名分组"} · ${group.count || 0} 篇 · 本次选中 ${group.selected_count || 0} 篇`), list(group.representative_titles)); content.append(row);
+  }
+  if (overview.truncated) content.append(node("p", `摘要另省略 ${overview.omitted_group_count || 0} 组、${overview.omitted_title_count || 0} 个标题；未展示不代表不存在。`, "subtle"));
+  for (const limitation of rows(overview.limitations)) content.append(node("p", limitation, "subtle"));
+  return content;
+}
+function renderSampling(data) {
+  const c = data.coverage || {}; const sample = rows(data.sample);
+  const own = sample.filter((item) => item.role === "own");
   const bodies = sample.filter((item) => item.has_body).length;
-  $("research-coverage").textContent = `本次样本覆盖：自己的 ${c.own_posts || 0} 篇（${c.own_bodies || 0} 篇有正文），${c.peer_creators || 0} 位同行的 ${c.peer_posts || 0} 篇（${c.peer_bodies || 0} 篇有正文）。本次选中 ${sample.length} 篇，其中 ${bodies} 篇有正文。`;
+  const targets = new Set(rows(data.revision_source_ids));
+  const revisions = own.filter((item) => targets.has(item.source_id));
+  $("research-sampling-plan").textContent = data.strategy === "recent"
+    ? "定位只选已知日期的最近最多 5 篇；日期不足时明确保留缺口，不把未知日期当成最近。同行最多 2 人各 2 篇，合计最多 9 篇。改稿仍限最近两篇。"
+    : "定位以真实最近 5 篇为基础，再从标题分组补最多 2 篇历史代表，自己最多 7 篇；日期不足时可补未知日期的定位样本，但不称为最近发稿。同行最多 2 人各 2 篇，合计最多 11 篇。只使用已采集作品，不代表全部历史。";
+  $("research-coverage").textContent = `定位样本：自己的 ${c.own_posts ?? own.length} 篇（${c.own_bodies ?? own.filter((item) => item.has_body).length} 篇有正文），${c.peer_creators || 0} 位同行的 ${c.peer_posts || 0} 篇（${c.peer_bodies || 0} 篇有正文）。本次选中 ${sample.length} 篇，其中 ${bodies} 篇有正文。自己的样本已补读 ${c.own_details ?? own.filter((item) => item.detail_read).length} / ${own.length} 篇，至少需要 ${c.own_required_bodies ?? Math.min(5, own.length)} 篇可用正文。`;
+  const target = $("research-revision-targets"); target.replaceChildren(node("h3", `改稿目标：${revisions.length} 篇`), node("p", "定位使用上方较广的作品样本；改稿只处理已采集且发布时间可靠的最近两篇，每篇最多三条建议。", "subtle"));
+  if (!revisions.length) target.append(node("p", "尚未确定有可靠发布时间的改稿目标，未知日期作品不会冒充最近发稿。", "subtle"));
+  for (const revision of revisions) { const row = node("p"); row.append(sourceLink(revision), node("span", revision.has_body ? " · 正文已取得" : " · 正文待补读", "subtle")); target.append(row); }
+  const overview = data.title_overview;
+  $("research-title-groups-summary").textContent = overview ? `标题分组覆盖：已见 ${overview.observed_title_count || 0} 个标题、${overview.group_count || 0} 个规则组` : "标题分组覆盖";
+  $("research-title-groups-content").replaceChildren(titleOverviewContent(overview));
   $("research-sample-list").replaceChildren(...sample.map((item) => {
     const row = node("div", "", "sample-row");
-    row.append(node("span", item.role === "own" ? "自己" : "同行", "chip"), sourceLink(item), node("span", item.has_body ? "已有正文" : item.detail_read ? "详情已读，未取得正文" : "缺正文，待补读", item.has_body ? "subtle" : "error-text"));
+    row.append(node("span", item.role === "own" ? "定位：自己" : "对照：同行", "chip"), sourceLink(item), node("span", item.has_body ? "已有正文" : item.detail_read ? "详情已读，未取得正文" : "缺正文，待补读", item.has_body ? "subtle" : "error-text"));
+    if (targets.has(item.source_id)) row.append(node("span", "也是改稿目标", "chip"));
+    row.append(node("small", sampleExplanation(item), "subtle"));
     return row;
   }));
   if (!sample.length) $("research-sample-list").append(node("p", "尚未选出可用作品。先采集自己的历史笔记和同行候选。", "empty"));
+}
+
+function renderResearch(data) {
+  if (currentOwnerId !== undefined && data.owner_id !== undefined && data.owner_id !== currentOwnerId) return;
+  research = data;
+  $("research-strategy").value = data.strategy || "representative";
+  renderSampling(data);
   message("research-ready", data.message || (data.ready ? "正文准备就绪，可以生成报告。" : "正文资料尚不完整，请先补读。"), !data.ready);
   renderAutomation(data.automation);
   const job = data.job;
   if (job?.status === "running") message("research-status", `正在使用 ${modelLabel(job.model)} 阅读所选正文，完成后自动展示。请勿重复提交。`);
   else if (job?.status === "failed") message("research-status", `分析失败：${job.error || "服务未提供具体原因"}`, true);
-  else if (job?.status === "complete") message("research-status", isLegacyReport(job.report, job, data.prompt_version) ? "这份缓存报告来自旧版分析，需要手动重新生成新版。" : job.stale ? "样本或模型设置已更新，下方是上一次报告。需要当前分析时请手动重新分析。" : "深度报告已生成。结论基于引用作品，受众假设仍需实际反馈验证。");
+  else if (job?.status === "complete") {
+    let status = isLegacyReport(job.report, job, data.prompt_version) ? "这份缓存报告来自旧版分析，需要手动重新生成新版。" : job.stale ? "当前定位样本或模型设置已更新，下方仍是上次报告，尚未分析新增样本。补读完成后可手动重新分析；选样本身不会付费调用模型。" : "深度报告已生成。结论基于引用作品，受众假设仍需实际反馈验证。";
+    if (!data.ready) status += " 当前定位正文尚未齐备，请展开‘定位样本、改稿目标与补读进度’补读所选作品。";
+    message("research-status", status);
+  }
   const key = job ? `${job.id}:${job.status}:${data.prompt_version || ""}:${job.report?.prompt_version || job.prompt_version || ""}:${Boolean(job.report?.legacy_format)}` : `none:${data.automation?.status || "off"}`;
   if (key !== renderedJob) {
     renderedJob = key;
@@ -391,12 +437,15 @@ $("research-run").addEventListener("click", async () => {
   catch (error) { if (generation === ownerGeneration) message("research-status", errorText(error), true); }
   finally { if (generation === ownerGeneration) { submitting = false; updateRunButton(); } }
 });
+window.addEventListener("rnc:state", (event) => { currentOwnerId = event.detail?.owner?.creator_id || null; });
 window.addEventListener("rnc:owner-change", () => {
   ownerGeneration += 1; research = null; renderedJob = ""; submitting = false;
   $("research-strategy").disabled = false; $("research-resample").disabled = false; $("research-prepare").disabled = false;
   $("research-report").replaceChildren(node("p", "账号已切换，正在读取这个账号的样本与报告。", "empty"));
   $("research-sample-list").replaceChildren();
   message("research-coverage", "正在读取当前账号的样本…");
+  $("research-revision-targets").replaceChildren(); $("research-title-groups-content").replaceChildren();
+  $("research-title-groups-summary").textContent = "正在读取标题分组覆盖…";
   message("research-ready", "正在检查正文覆盖…");
   updateRunButton(); void refreshResearch();
 });

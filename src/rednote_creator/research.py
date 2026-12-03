@@ -20,10 +20,17 @@ from rednote_creator.research_schema import (
     validate_report,
     validation_diagnostics,
 )
-from rednote_creator.sampling import latest_own_posts, sample_posts
+from rednote_creator.sampling import (
+    MAX_PEER_SAMPLES,
+    RECENT_OWN_LIMIT,
+    latest_own_posts,
+    sample_posts,
+    select_own_posts,
+    title_overview,
+)
 from rednote_creator.service import CreatorService
 
-PROMPT_VERSION = "6"
+PROMPT_VERSION = "7"
 
 
 class ResearchBusy(ValueError):
@@ -118,24 +125,16 @@ class ResearchService:
                         post["creator_id"], {}
                     ).get("display_name", post["creator_id"]),
                 })
-            # Frozen representative/peer choices are stable, but actual newest works
-            # must enter immediately; an old sample cannot redefine "latest".
-            targets = latest_own_posts(own)
-            target_ids = {post["note_id"] for post in targets}
-            frozen_own = [p for p in selected if p["role"] == "own"]
-            preferred = list(reversed(frozen_own[2:])) + frozen_own[:2]
-            extras = [p for p in preferred if p["note_id"] not in target_ids]
-            if len(targets) + len(extras) < 3:
-                seen = target_ids | {p["note_id"] for p in extras}
-                extras += [p for p in sample_posts(owner, own, {}, profiles, self.strategy())
-                           if p["note_id"] not in seen]
-            combined = targets + extras[:max(0, 3-len(targets))]
-            combined += [p for p in selected if p["role"] == "peer"][:4]
+            # Positioning reads a broader sample; revisions still target only the latest two.
+            combined = select_own_posts(
+                own, self.strategy(), [p["note_id"] for p in selected if p["role"] == "own"]
+            )
+            combined += [p for p in selected if p["role"] == "peer"][:MAX_PEER_SAMPLES]
             return [{**p, "source_id": f"S{i+1}",
                      "role": "own" if p["creator_id"] == (owner or {}).get("creator_id")
                      else "peer", "creator_name": p.get("creator_name") or profiles.get(
                          p["creator_id"], {}).get("display_name", p["creator_id"])}
-                    for i, p in enumerate(combined[:7])]
+                    for i, p in enumerate(combined)]
         return sample_posts(owner, own, peers, profiles, self.strategy())
 
     def include_active_peers(self) -> None:
@@ -180,6 +179,8 @@ class ResearchService:
             "latest_source_id": revision_ids[0] if revision_ids else "",
             "revision_source_ids": revision_ids,
             "revision_scope": "已采集账号历史中真实发布日期最新的最多两篇；未知日期不冒充最新",
+            "positioning_scope": "最近五篇正文与按历史标题分组补充的代表作；综合定位，非逐篇罗列",
+            "title_overview": title_overview(own, sample),
             "candidate_selection": "规则召回候选；须阅读正文后确认同定位、写法参照或不可比",
             "peer_profiles": [{"creator_id": p["creator_id"],
                                "display_name": str(p.get("display_name", ""))[:200],
@@ -197,6 +198,8 @@ class ResearchService:
                 "body_truncated": _has_body(post) and len(post.get("body", "")) > 5000,
                 "content_type": post.get("content_type", "unknown"),
                 "published_at": post.get("published_at"),
+                "sample_reason": post.get("sample_reason", "同行正文参考"),
+                "title_group": post.get("title_group", ""),
                 "detail_read": bool(post.get("detail_read")),
                 "tags": post.get("tags", [])[:15],
             } for post in sample],
@@ -209,19 +212,28 @@ class ResearchService:
         return hashlib.sha256(_json(identity).encode()).hexdigest()
 
     def state(self) -> dict[str, Any]:
+        # Keep samples, title coverage and cached reports in one account read snapshot.
+        if self.db.conn.in_transaction:
+            return self._state()
+        with self.db.conn:
+            self.db.conn.execute("BEGIN")
+            return self._state()
+
+    def _state(self) -> dict[str, Any]:
         sample = self.sample()
         owner = self.creator.owner() or {}
         own = [post for post in sample if post["role"] == "own"]
         peers = [post for post in sample if post["role"] == "peer"]
         own_bodies = sum(_has_body(post) for post in own)
+        own_details = sum(bool(post.get("detail_read")) for post in own)
+        required_bodies = min(RECENT_OWN_LIMIT, len(own))
         peer_bodies = sum(_has_body(post) for post in peers)
         peer_ids = {post["creator_id"] for post in peers}
         peer_read = {post["creator_id"] for post in peers if _has_body(post)}
         revision_ids = latest_source_ids(own)
-        revisions = [post for post in own if post["source_id"] in revision_ids]
         ready = bool(
-            own and own_bodies >= min(2, len(own)) and peer_read == peer_ids
-            and all(post.get("detail_read") for post in revisions)
+            own and own_bodies >= required_bodies and own_details == len(own)
+            and peer_read == peer_ids
         )
         settings_error = ""
         try:
@@ -248,21 +260,29 @@ class ResearchService:
         elif not own:
             message = "先连接账号并浏览自己的主页，以便挑选少量代表作品。"
         elif not ready:
-            message = "正文样本不足：请补读最新两篇及代表作品；每个同行至少需要一篇正文。"
+            message = (
+                f"定位样本尚未就绪：自己{len(own)}篇中{own_details}篇已核实详情、"
+                f"{own_bodies}篇有正文，至少需要{required_bodies}篇正文且全部核实详情；"
+                "每个同行至少需要一篇正文。改稿仍只针对最近两篇。"
+            )
         elif not peers:
             message = "可以先分析自己的正文；尚无近30天发布已确认且可比较的同行样本。"
         else:
             message = "已有正文可进行模型分析；未读正文和视频内容会列为证据缺口。"
         return {
+            "owner_id": owner.get("creator_id"),
             "strategy": self.strategy(), "ready": ready, "message": message,
             "settings_error": settings_error,
             "revision_source_ids": revision_ids, "prompt_version": PROMPT_VERSION,
+            "title_overview": title_overview(self.creator._data()[1], sample),
             "coverage": {"own_posts": len(own), "own_bodies": own_bodies,
+                         "own_required_bodies": required_bodies, "own_details": own_details,
                          "peer_posts": len(peers), "peer_bodies": peer_bodies,
                          "peer_creators": len(peer_ids)},
             "sample": [{
                 **{key: post.get(key, "") for key in (
                     "source_id", "role", "creator_id", "creator_name", "note_id", "title",
+                    "sample_reason", "title_group", "title_group_id",
                 )},
                 "url": post.get("url", ""),
                 "has_body": _has_body(post),
@@ -373,9 +393,12 @@ class ResearchService:
                 ) from exc
             report.update({
                 "prompt_version": PROMPT_VERSION, "legacy_format": False,
+                "title_overview": pack["title_overview"],
                 "sources": [{
                     "source_id": post["source_id"], "title": post["title"],
                     "creator_name": post["creator_name"], "role": post["role"],
+                    "sample_reason": post.get("sample_reason", "同行正文参考"),
+                    "title_group": post.get("title_group", ""),
                     # Keep the local evidence link usable. URLs and their access
                     # parameters are never part of the outbound model pack.
                     "url": post.get("url", ""),
@@ -385,6 +408,7 @@ class ResearchService:
             })
             report["limitations"].extend([
                 "只研究所选少量作品；没有分析图片、视频声音或完整账号历史。",
+                "历史标题分组只用于选样，标题覆盖不等于已阅读所有正文；近期状态不等于长期定位。",
                 "未提供点赞者或曝光数据；受众描述均为待验证的内容兴趣假设。",
                 "只改已采集账号历史中真实日期最新的最多两篇；新稿需先被采集，未知日期不冒充最新。",
             ])

@@ -6,6 +6,7 @@ import json
 import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,7 +17,7 @@ import pytest
 from rednote_creator import activity
 from rednote_creator.database import Database
 from rednote_creator.llm import ModelClient, ModelError, ModelSettings, SettingsStore
-from rednote_creator.research import ResearchBusy, ResearchService
+from rednote_creator.research import PROMPT_VERSION, ResearchBusy, ResearchService
 from rednote_creator.research_schema import (
     latest_source_ids,
     validate_report,
@@ -167,6 +168,117 @@ def fill_bodies(research: ResearchService) -> None:
             ]
         }
     )
+
+
+def test_positioning_requires_five_bodies_but_revisions_stay_at_two(
+    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    research.creator.ingest({"posts": [
+        {"note_id": f"expanded-{i}", "creator_id": "owner", "title": f"个人实验观察{i}",
+         "published_at": f"2025-01-0{i + 4}T00:00:00Z",
+         "url": f"https://www.xiaohongshu.com/explore/expanded-{i}"}
+        for i in range(2)
+    ]})
+    research.select("recent")
+    selected = research.sample()
+    latest_ids = {p["note_id"] for p in selected[:2]}
+    research.creator.ingest({"posts": [
+        {**p, "body": "先运行一步，再验证输出结果。", "detail_read": True}
+        for p in selected if p["note_id"] in latest_ids or p["role"] == "peer"
+    ]})
+    state = research.state()
+    assert state["coverage"]["own_posts"] == state["coverage"]["own_required_bodies"] == 5
+    assert state["coverage"]["own_bodies"] == 2
+    assert not state["ready"]
+
+    def unexpected(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Two readable own posts must not start a five-post positioning report")
+
+    monkeypatch.setattr(ModelClient, "generate", unexpected)
+    with pytest.raises(ValueError):
+        research.start()
+    fill_bodies(research)
+    assert research.state()["ready"]
+    pack = research.pack(research.sample())
+    assert len(pack["revision_source_ids"]) == 2
+    assert pack["title_overview"]["total_post_count"] == 5
+    assert all(p["sample_reason"] for p in pack["posts"] if p["role"] == "own")
+    validated = validate_report(valid_report(pack["posts"]), pack["posts"],
+                                pack["revision_source_ids"])
+    assert len(validated["own_content"]) == 5
+    assert len(validated["revisions"]) == 2
+
+
+def test_old_three_post_frozen_selection_expands_without_running_a_model(
+    research: ResearchService,
+) -> None:
+    research.creator.ingest({"posts": [
+        {"note_id": f"new-{i}", "creator_id": "owner", "title": "推荐算法工作日记",
+         "published_at": f"2025-01-{i + 4:02}T00:00:00Z"}
+        for i in range(7)
+    ] + [
+        {"note_id": "travel", "creator_id": "owner", "title": "登山露营的背包准备",
+         "published_at": "2024-08-01T00:00:00Z"},
+        {"note_id": "cooking", "creator_id": "owner", "title": "烘焙蛋糕的配方实验",
+         "published_at": "2024-07-01T00:00:00Z"},
+    ]})
+    with research.db.conn:
+        research.db.conn.execute("INSERT OR REPLACE INTO research_selection VALUES(?,?,?)", (
+            "owner", "representative", json.dumps(["own0", "own1", "own2", "peer0", "peer1"]),
+        ))
+    sample = research.sample()
+    own = [p for p in sample if p["role"] == "own"]
+    assert [p["note_id"] for p in own[:5]] == [f"new-{i}" for i in range(6, 1, -1)]
+    assert 5 <= len(own) <= 7 and len(sample) <= 11
+    assert len(research.pack(sample)["revision_source_ids"]) == 2
+    assert research.db.conn.execute("SELECT count(*) FROM research_jobs").fetchone()[0] == 0
+
+
+def test_first_positioning_run_freezes_samples_without_invalidating_its_own_cache(
+    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    research.creator.ingest({"posts": [
+        {"note_id": f"work-{i}", "creator_id": "owner", "title": "算法工程师的工作日记",
+         "published_at": f"2025-01-{i + 5:02}T00:00:00Z"}
+        for i in range(5)
+    ] + [{"note_id": "outdoor", "creator_id": "owner", "title": "登山露营见闻",
+          "published_at": "2024-08-01T00:00:00Z"}]})
+    fill_bodies(research)
+    assert len([p for p in research.sample() if p["role"] == "own"]) == 7
+    calls = []
+
+    def generate(_: ModelClient, system: str, pack: dict[str, Any]) -> tuple[dict[str, Any], dict]:
+        calls.append(pack)
+        return valid_report(pack["posts"]), {}
+
+    monkeypatch.setattr(ModelClient, "generate", generate)
+    job = wait_job(research, research.start()["id"])
+    assert job["status"] == "complete"
+    assert not research.state()["job"]["stale"]
+    assert research.start()["id"] == job["id"]
+    assert len(calls) == 1
+
+
+def test_research_state_keeps_samples_and_title_overview_in_one_account_snapshot(
+    research: ResearchService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fill_bodies(research)
+    original = research.sample
+
+    def switch_after_sampling() -> list[dict[str, Any]]:
+        selected = original()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(research.creator.setup, {"creator_id": "other"}).result(timeout=5)
+        return selected
+
+    monkeypatch.setattr(research, "sample", switch_after_sampling)
+    state = research.state()
+    assert state["owner_id"] == "owner"
+    assert state["ready"]
+    assert state["title_overview"]["total_post_count"] == 3
+    assert {p["creator_id"] for p in state["sample"] if p["role"] == "own"} == {"owner"}
+    current = research.creator.owner()
+    assert current is not None and current["creator_id"] == "other"
 
 
 def wait_job(research: ResearchService, job_id: str) -> dict[str, Any]:
@@ -779,7 +891,7 @@ def test_new_report_limits_revision_scope_and_actions(research: ResearchService)
     fill_bodies(research)
     pack = research.pack(research.sample())
     raw = valid_report(pack["posts"])
-    assert pack["prompt_version"] == "6"
+    assert pack["prompt_version"] == PROMPT_VERSION
     assert len(raw["revisions"]) == 2
     assert [r["source_id"] for r in raw["revisions"]] == pack["revision_source_ids"]
     wrong = deepcopy(raw)
@@ -1022,18 +1134,18 @@ def test_peer_learning_accepts_bilateral_quotes_but_requires_the_selected_peer(
 def test_previous_focused_report_is_legacy_after_prompt_upgrade(research: ResearchService) -> None:
     fill_bodies(research)
     pack = research.pack(research.sample())
-    previous = {**pack, "prompt_version": "5"}
-    report = {**valid_report(pack["posts"]), "prompt_version": "5"}
-    job = {"id": "version-five", "status": "complete", "report": report, "prompt_version": "5"}
+    previous = {**pack, "prompt_version": "6"}
+    report = {**valid_report(pack["posts"]), "prompt_version": "6"}
+    job = {"id": "version-six", "status": "complete", "report": report, "prompt_version": "6"}
     old_key = research._fingerprint(previous, research.settings.read())
     assert old_key != research._fingerprint(pack, research.settings.read())
     research.db.conn.execute(
         "INSERT INTO research_jobs VALUES(?,?,?,?,?)",
-        ("version-five", "owner", old_key, "complete", json.dumps(job)),
+        ("version-six", "owner", old_key, "complete", json.dumps(job)),
     )
     research.db.conn.commit()
     state = research.state()
-    assert state["prompt_version"] == "6"
+    assert state["prompt_version"] == PROMPT_VERSION
     assert state["job"]["stale"] is True
     assert state["job"]["report"]["legacy_format"] is True
     assert len(state["job"]["report"]["revisions"]) == 2

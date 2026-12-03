@@ -25,6 +25,16 @@ def client(tmp_path: Path):  # type: ignore[no-untyped-def]
         yield client
 
 
+def test_upgrade_revalidates_html_and_modules_without_caching_account_data(
+    client: TestClient,
+) -> None:
+    for path in ("/", "/studio.js", "/research.js", "/research-view-model.js"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "no-cache"
+    assert client.get("/api/creator/research-state").headers["Cache-Control"] == "no-store"
+
+
 def test_local_api_flow_and_canonical_terminal_replay(client: TestClient) -> None:
     assert client.get("/api/health").json()["name"] == "RedNoteCreator"
     assert (
