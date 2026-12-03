@@ -81,6 +81,23 @@ async function main() {
     });
     const errors = [];
     const writes = [];
+    async function setDetails(selector, open = true) {
+      if (await page.locator(selector).evaluate((element) => element.open) !== open) await page.locator(`${selector} > summary`).click();
+      assert.equal(await page.locator(selector).evaluate((element) => element.open), open);
+    }
+    async function discoverByPositioning() {
+      const button = page.locator("#creator-positioning-discover");
+      assert.equal(await button.isDisabled(), false);
+      const before = writes.filter((url) => url.endsWith("/discover")).length;
+      const paidBefore = writes.filter((url) => url.endsWith("/research-run")).length;
+      const response = page.waitForResponse((result) => result.url().endsWith("/api/creator/discover") && result.request().method() === "POST");
+      await button.click();
+      assert.equal((await response).status(), 200);
+      await page.locator("#creator-positioning-feedback").filter({ hasText: "已安排两个测试任务" }).waitFor();
+      await page.waitForFunction(() => !document.getElementById("creator-positioning-discover").disabled);
+      assert.equal(writes.filter((url) => url.endsWith("/discover")).length, before + 1);
+      assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, paidBefore);
+    }
     const catalogPayloads = [];
     let holdNextCatalog = false, releaseCatalog, notifyCatalogHeld;
     const external = [];
@@ -315,7 +332,8 @@ async function main() {
     assert.equal(await page.locator("#sample-controls").evaluate((element) => element.open), false);
     assert.deepEqual(await page.locator("main > section.panel").evaluateAll((elements) => elements.map((element) => element.id)), ["account", "model-settings", "similar-creators", "recent-revisions", "performance"]);
     await page.locator("#data-debug > summary").click();
-    await page.locator("#peers > summary").click();
+    assert.equal(await page.locator("#peers").evaluate((element) => element.open), false);
+    await setDetails("#peers");
     fixture = state;
     await page.getByRole("button", { name: "刷新数据" }).click();
     await page.getByText("测试博主 · 创作档案").waitFor();
@@ -400,27 +418,42 @@ async function main() {
     await page.locator("#performance-refresh").click();
     await page.waitForFunction(() => !document.getElementById("performance-feedback").textContent);
     await page.locator("#performance-tab-posts").click();
+    await setDetails("#peers");
     fixture = { ...state, report: { ...state.report, peers: [] }, tasks: [1, 2, 3].map((id) => ({ id: String(id), type: "search", status: "pending" })) };
     await page.getByRole("button", { name: "刷新数据" }).click();
-    await page.getByText("已有 3 个采集任务排队", { exact: false }).waitFor();
+    await page.locator("#peer-content").filter({ hasText: "已有 3 个采集任务排队" }).waitFor();
     assert.match(await page.locator("#peer-content").textContent(), /无需重复点击发现/);
-    await page.getByText("查看采集任务明细", { exact: true }).click();
+    await setDetails("#task-details");
     assert.equal(await page.locator("#task-list strong").count(), 3);
     fixture = { ...fixture, tasks: [{ id: "running", type: "creator", status: "in_progress" }] };
     await page.getByRole("button", { name: "刷新数据" }).click();
-    await page.getByText("扩展正在采集作品", { exact: false }).waitFor();
-    await page.getByText("作者主页采集 · 采集中", { exact: true }).waitFor();
+    await page.locator("#peer-content").filter({ hasText: "扩展正在采集作品" }).waitFor();
+    await page.locator("#task-list strong").filter({ hasText: "作者主页采集 · 采集中" }).waitFor();
     fixture = { ...fixture, tasks: [{ id: "failed", type: "search", status: "failed", error: "login_required <img src=x onerror=alert(1)>" }] };
     await page.getByRole("button", { name: "刷新数据" }).click();
-    await page.getByRole("button", { name: "重试失败任务" }).waitFor();
+    await page.locator("#peer-content").filter({ hasText: "有 1 个采集任务失败" }).waitFor();
+    await page.locator("#task-list strong").filter({ hasText: "搜索同行作品 · 失败" }).waitFor();
+    assert.equal(await page.locator("#creator-positioning-discover").isDisabled(), true);
+    // Retry uses the same positioning-based entry, after both core and search plan are ready.
+    await setDetails("#sample-controls");
+    researchFixture.core_positioning = { ...readyCore, discovery: { ...readyCore.discovery, status: "waiting_positioning" } };
+    await page.locator("#research-refresh").click();
+    await page.locator("#creator-positioning-status").filter({ hasText: "当前定位" }).waitFor();
+    assert.equal(await page.locator("#creator-positioning-discover").isDisabled(), true);
+    researchFixture.core_positioning = readyCore;
+    await page.locator("#research-refresh").click();
+    await page.waitForFunction(() => !document.getElementById("creator-positioning-discover").disabled);
+    await setDetails("#sample-controls", false);
+    await discoverByPositioning();
     assert.match(await page.locator("#task-list").textContent(), /login_required/);
     assert.equal(await page.locator("#task-list img").count(), 0);
     fixture = { ...fixture, tasks: [{ id: "complete", type: "search", status: "completed" }] };
     await page.getByRole("button", { name: "刷新数据" }).click();
-    await page.getByText("采集任务已完成，但当前作品样本", { exact: false }).waitFor();
+    await page.locator("#peer-content").filter({ hasText: "采集任务已完成，但当前作品样本" }).waitFor();
     fixture = { ...state, tasks: [{ id: "complete", type: "search", status: "completed" }] };
     await page.getByRole("button", { name: "刷新数据" }).click();
-    await page.getByText("同行测试账号", { exact: true }).waitFor();
+    await setDetails("#peers");
+    await page.locator("#peer-content").getByText("同行测试账号", { exact: true }).waitFor();
     await page.getByText("查看互动账号与公开自述").click();
     assert.equal(await page.locator("#audience-content img").count(), 0);
     await page.locator("#draft-title").fill("如何用 AI 处理重复工作");
@@ -437,8 +470,7 @@ async function main() {
     await page.screenshot({ path: path.join(output, "mobile-test.png") });
     await page.locator("#audience").scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(output, "mobile-audience-test.png") });
-    await page.getByRole("button", { name: "发现同类博主" }).click();
-    await page.getByText("已安排两个测试任务").waitFor();
+    await discoverByPositioning();
     stateError = true;
     await page.getByRole("button", { name: "刷新数据" }).click();
     await page.getByText("测试服务暂不可用").waitFor();
@@ -643,10 +675,7 @@ async function main() {
     assert.match(await page.locator("#creator-positioning-generated").textContent(), /报告生成时间：2026\/12\/2/);
     assert.match(await page.locator("#creator-positioning-evidence-content").textContent(), /发稿时间：日期未知/);
     assert.match(await page.locator("#creator-positioning-queries").textContent(), /工程师 工作日记.*亲历工作过程/);
-    const discoversBefore = writes.filter((url) => url.endsWith("/discover")).length;
-    await page.locator("#creator-positioning-discover").click();
-    await page.locator("#creator-positioning-feedback").filter({ hasText: "已安排两个测试任务" }).waitFor();
-    assert.equal(writes.filter((url) => url.endsWith("/discover")).length, discoversBefore + 1);
+    await discoverByPositioning();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
     assert.equal(await page.locator("#creator-positioning img, #creator-positioning-queries img").count(), 0);
     await page.locator(".research-revision > details > summary").first().click();
