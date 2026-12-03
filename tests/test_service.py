@@ -291,22 +291,22 @@ def test_failed_jobs_only_retry_explicitly_and_keep_terminal_history(
     service.db.conn.commit()
     assert service.discover()["queued"] == 0
     assert service.discover()["status"] == "needs_retry"
-    result = service.discover(retry_failed=True)
+    result = service.discover(manual=True)
     assert result["queued"] == 1
     assert result["task_ids"][0] != old_id
     assert (
         service.db.conn.execute("SELECT status FROM xhs_tasks WHERE id=?", (old_id,)).fetchone()[0]
         == "failed"
     )
-    assert service.discover(retry_failed=True)["queued"] == 0
+    assert service.discover(manual=True)["queued"] == 0
 
 
-def test_explicit_retry_still_obeys_global_daily_budget(service: CreatorService) -> None:
+def test_explicit_profile_retry_still_obeys_global_daily_budget(service: CreatorService) -> None:
     setup(service)
     for _ in range(25):
         service.db.conn.execute("UPDATE xhs_tasks SET status='failed'")
         service.db.conn.commit()
-        result = service.discover(retry_failed=True)
+        result = service.discover(manual=True)
     assert service.db.conn.execute("SELECT COUNT(*) FROM xhs_tasks").fetchone()[0] == 20
     assert result["status"] == "budget_exhausted"
 
@@ -691,27 +691,59 @@ def test_discovery_and_activity_skip_report_rejected_peers(service: CreatorServi
     assert any(p.get("creator_id") == "good" for p in payloads)
 
 
-def test_new_positioning_plan_cannot_reset_existing_search_budget(service: CreatorService) -> None:
+def test_new_positioning_plan_can_search_after_old_daily_limits(service: CreatorService) -> None:
     setup(service)
     service.ingest({"posts": [post("own")]})
-    for prefix in ("第一组", "第二组"):
-        save_positioning_report(
-            service,
-            peer_search=[
-                {"keyword": f"{prefix}{i}", "reason": "根据核心定位检索"} for i in range(3)
-            ],
+    for index in range(20):
+        payload = {"keyword": f"旧词{index}", "creator_owner_id": "owner", "creator_studio": True}
+        task_id = service.queue.enqueue_with_id("search", payload)
+        assert task_id is not None
+        service.db.conn.execute(
+            "INSERT INTO creator_collection VALUES(?,?,?)",
+            (f"old-{index}", task_id, datetime.now(UTC).isoformat()),
         )
-        result = service.discover()
-        service.db.conn.execute("UPDATE xhs_tasks SET status='completed'")
-        service.db.conn.commit()
-    rows = service.db.conn.execute(
-        "SELECT payload_json FROM xhs_tasks WHERE type='search'"
-    ).fetchall()
-    assert len(rows) == 3
-    assert all(json.loads(row[0])["keyword"].startswith("第一组") for row in rows)
-    assert result["status"] == "budget_exhausted"
-    assert result["budget_exhausted"] is True
-    assert "尚未排队" in result["message"]
+    service.db.conn.execute("UPDATE xhs_tasks SET status='completed' WHERE type='search'")
+    service.db.conn.commit()
+    save_positioning_report(service)
+
+    result = service.discover(manual=True)
+    assert result["status"] == "queued"
+    assert len(result["search_task_ids"]) == len(result["keywords"]) == 1
+    assert "已安排 1 项同行搜索" in result["message"]
+    count = service.db.conn.execute("SELECT count(*) FROM xhs_tasks WHERE type='search'")
+    assert count.fetchone()[0] == 21
+
+
+def test_same_day_manual_search_repeats_terminal_jobs_but_not_pending_or_automatic(
+    service: CreatorService,
+) -> None:
+    setup(service)
+    service.ingest({"posts": [post("own")]})
+    save_positioning_report(service)
+    first_ids = service.discover()["search_task_ids"]
+    assert len(first_ids) == 1
+    pending = service.discover(manual=True)
+    assert pending["status"] == "pending"
+    assert pending["search_task_ids"] == []
+
+    service.queue.interval_seconds = 0
+    own_task = service.queue.next_pending("owner")
+    assert own_task is not None and own_task["type"] == "creator"
+    service.queue.complete(own_task["id"], "empty")
+    search_task = service.queue.next_pending("owner")
+    assert search_task is not None and search_task["id"] == first_ids[0]
+    assert service.discover(manual=True)["search_task_ids"] == []
+    service.queue.stage_result({
+        "task_id": first_ids[0], "status": "ok", "notes": [post("peer-note", "peer")],
+    }, "owner")
+    service.queue.complete(first_ids[0], "ok")
+    receipt = next(task for task in service.state()["tasks"] if task["id"] == first_ids[0])
+    assert receipt["result_count"] == 1
+    assert receipt["keyword"] == search_task["keyword"]
+    assert service.discover()["search_task_ids"] == []
+    repeated = service.discover(manual=True)["search_task_ids"]
+    assert len(repeated) == 1 and repeated != first_ids
+    assert service.discover(manual=True)["search_task_ids"] == []
 
 
 def test_outdated_core_cannot_enqueue_more_peer_work(service: CreatorService) -> None:

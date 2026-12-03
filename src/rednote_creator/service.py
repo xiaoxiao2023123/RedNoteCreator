@@ -359,19 +359,23 @@ class CreatorService:
         core_positioning = build_core_positioning(self)
         tasks = []
         for row in self.db.conn.execute(
-            "SELECT t.id,t.type,t.status,t.result_json FROM creator_collection c "
+            "SELECT t.id,t.type,t.status,t.payload_json,t.result_json FROM creator_collection c "
             "JOIN xhs_tasks t ON t.id=c.task_id "
             "WHERE json_extract(t.payload_json, '$.creator_owner_id')=? "
             "ORDER BY c.queued_at DESC LIMIT 30",
             ((owner or {}).get("creator_id", ""),),
         ).fetchall():
             result = json.loads(row["result_json"]) if row["result_json"] else {}
+            search = row["type"] == "search"
             tasks.append(
                 {
                     "id": row["id"],
                     "type": row["type"],
                     "status": row["status"],
                     "error": str(result.get("error", ""))[:2000],
+                    "keyword": json.loads(row["payload_json"]).get("keyword") if search else None,
+                    "result_count": len(result.get("notes", []))
+                    if search and row["status"] == "completed" and result else None,
                 }
             )
         return {
@@ -514,20 +518,15 @@ class CreatorService:
             "status": "queued" if queued else ("pending" if pending else "insufficient"),
         }
 
-    def discover(self, *, retry_failed: bool = False) -> dict[str, Any]:
-        """Atomically plan work; only explicit requests may replace failed jobs."""
+    def discover(self, *, manual: bool = False) -> dict[str, Any]:
+        """Atomically plan work, allowing explicit requests to repeat finished searches."""
         # Database connections are per-thread. A SQLite write reservation protects
         # budget checks across tabs, threads and separate service instances.
         with self.db.conn:
             self.db.conn.execute("BEGIN IMMEDIATE")
-            return self._discover(retry_failed=retry_failed)
+            return self._discover(manual=manual)
 
-    def _discover(self, *, retry_failed: bool) -> dict[str, Any]:
-        """At most one own profile, three searches and three peer profile slots daily.
-
-        These are conservative collection budgets for the first release, not
-        ranking thresholds. Existing queue pacing and risk cooldown still apply.
-        """
+    def _discover(self, *, manual: bool) -> dict[str, Any]:
         owner, own, peers, _ = self._data()
         if not owner:
             return {
@@ -563,35 +562,24 @@ class CreatorService:
             for peer in comparisons[:3]
         )
         task_ids = []
+        search_task_ids = []
+        search_pending = 0
         today = datetime.now(UTC).date().isoformat()
-        spent = {"own": 0, "search": 0, "peer": 0}
+        spent = {"own": 0, "peer": 0}
         for row in self.db.conn.execute(
-            "SELECT t.type,t.payload_json,t.status FROM creator_collection c "
-            "JOIN xhs_tasks t ON t.id=c.task_id WHERE c.queued_at>=?",
-            (today,),
+            "SELECT t.payload_json,t.status FROM creator_collection c "
+            "JOIN xhs_tasks t ON t.id=c.task_id WHERE c.queued_at>=? AND t.type='creator' "
+            "AND json_extract(t.payload_json, '$.creator_owner_id')=?",
+            (today, owner["creator_id"]),
         ).fetchall():
-            if row["type"] == "detail":
-                continue
             existing = json.loads(row["payload_json"])
-            if retry_failed and row["status"] == "failed":
-                continue
-            if (
-                existing.get("creator_studio")
-                and existing.get("creator_owner_id") == owner["creator_id"]
-            ):
-                category = (
-                    "own"
-                    if existing.get("creator_self")
-                    else ("search" if row["type"] == "search" else "peer")
-                )
+            if existing.get("creator_studio") and not (manual and row["status"] == "failed"):
+                category = "own" if existing.get("creator_self") else "peer"
                 spent[category] += 1
         budget_exhausted = False
         for task_type, payload in jobs:
-            category = (
-                "own"
-                if payload.get("creator_self")
-                else ("search" if task_type == "search" else "peer")
-            )
+            is_search = task_type == "search"
+            category = "own" if payload.get("creator_self") else "peer"
             payload["creator_studio"] = True
             payload["creator_owner_id"] = owner["creator_id"]
             key = hashlib.sha256(_json([task_type, payload]).encode()).hexdigest()
@@ -600,19 +588,24 @@ class CreatorService:
                 "LEFT JOIN xhs_tasks t ON t.id=c.task_id WHERE c.job_key=?",
                 (key,),
             ).fetchone()
-            replacing_failure = bool(old and old["status"] == "failed" and retry_failed)
-            if (
-                old
-                and not replacing_failure
-                and (old["queued_at"][:10] == today or old["status"] in {"pending", "in_progress"})
-            ):
-                continue
-            if spent[category] >= (1 if category == "own" else 3):
+            if old:
+                if old["status"] in {"pending", "in_progress"}:
+                    search_pending += int(is_search)
+                    continue
+                repeat = manual and (is_search or old["status"] == "failed")
+                if old["queued_at"][:10] == today and not repeat:
+                    continue
+            if not is_search and spent[category] >= (1 if category == "own" else 3):
                 budget_exhausted = True
                 continue
-            task_id = self.queue.enqueue_with_id(task_type, payload, daily_budget=20)
+            task_id = self.queue.enqueue_with_id(
+                task_type, payload, daily_budget=None if is_search else 20,
+            )
             if task_id:
-                spent[category] += 1
+                if is_search:
+                    search_task_ids.append(task_id)
+                else:
+                    spent[category] += 1
                 task_ids.append(task_id)
                 self.db.conn.execute(
                     "INSERT OR REPLACE INTO creator_collection VALUES(?,?,?)",
@@ -628,30 +621,37 @@ class CreatorService:
                 (owner["creator_id"],),
             ).fetchall()
         ]
-        status = (
-            "queued"
-            if task_ids
-            else (
-                "budget_exhausted"
-                if budget_exhausted or (retry_failed and "failed" in current_statuses)
-                else "needs_retry"
-                if "failed" in current_statuses
-                else "pending"
-                if any(value in {"pending", "in_progress"} for value in current_statuses)
-                else "up_to_date"
-            )
-        )
+        if task_ids:
+            status = "queued"
+        elif search_pending:
+            status = "pending"
+        elif budget_exhausted:
+            status = "budget_exhausted"
+        elif "failed" in current_statuses:
+            status = "needs_retry"
+        elif any(value in {"pending", "in_progress"} for value in current_statuses):
+            status = "pending"
+        else:
+            status = "up_to_date"
+        if core["status"] != "ready":
+            message = plan["message"]
+        elif search_task_ids:
+            message = f"已安排 {len(search_task_ids)} 项同行搜索，浏览器扩展将依次采集。"
+        elif search_pending:
+            message = f"有 {search_pending} 项同行搜索已排队或正在采集。"
+        elif budget_exhausted:
+            message = "部分主页采集暂未安排。已有搜索结果可在候选区查看。"
+        else:
+            message = "采集任务按现有间隔执行。请保持扩展在线并已登录小红书。"
         return {
             "queued": len(task_ids),
             "task_ids": task_ids,
+            "search_task_ids": search_task_ids,
             "status": status if core["status"] == "ready" or status in {
                 "needs_retry", "budget_exhausted",
             } else "waiting_positioning",
             "keywords": keywords,
             "budget_exhausted": budget_exhausted,
             "discovery_plan": plan,
-            "message": plan["message"] if core["status"] != "ready" else (
-                "今日采集额度不足，部分定位检索尚未排队；保留计划，可次日继续。"
-                if budget_exhausted else "采集任务遵循现有间隔；需浏览器扩展在线并已登录小红书。"
-            ),
+            "message": message,
         }

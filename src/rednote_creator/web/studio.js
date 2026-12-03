@@ -128,6 +128,8 @@ function renderTasks(tasks = []) {
     const status = { pending: "排队中", running: "采集中", claimed: "采集中", in_progress: "采集中", completed: "已完成", failed: "失败" }[task.status] || String(task.status || "状态未知");
     const row = node("div", "", "task-row");
     row.append(node("strong", `${type} · ${status}`));
+    if (task.keyword) row.append(node("p", `检索词：${task.keyword}`, "subtle"));
+    if (Number.isInteger(task.result_count)) row.append(node("p", `返回 ${task.result_count} 条作品`, "subtle"));
     if (task.error) row.append(node("p", task.error, "task-error"));
     else if (task.status === "failed") row.append(node("p", "后台未提供失败原因，请打开扩展检查连接和采集状态。", "subtle"));
     if (task.id) row.append(node("small", `任务 ${String(task.id).slice(0, 8)}`));

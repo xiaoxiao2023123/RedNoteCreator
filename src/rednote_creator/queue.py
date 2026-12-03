@@ -38,17 +38,18 @@ class TaskQueue:
         self.db.conn.commit()
 
     def enqueue_with_id(
-        self, task_type: str, payload: dict[str, Any], *, daily_budget: int = 20
+        self, task_type: str, payload: dict[str, Any], *, daily_budget: int | None = 20
     ) -> str | None:
         if task_type not in {"search", "creator", "detail"}:
             raise ValueError("Unsupported task type")
         participating = self.db.conn.in_transaction
-        today = datetime.now(UTC).date().isoformat()
-        count = self.db.conn.execute(
-            "SELECT COUNT(*) FROM xhs_tasks WHERE type=? AND created_at>=?", (task_type, today)
-        ).fetchone()[0]
-        if count >= daily_budget:
-            return None
+        if daily_budget is not None:
+            today = datetime.now(UTC).date().isoformat()
+            count = self.db.conn.execute(
+                "SELECT COUNT(*) FROM xhs_tasks WHERE type=? AND created_at>=?", (task_type, today)
+            ).fetchone()[0]
+            if count >= daily_budget:
+                return None
         task_id = str(uuid.uuid4())
         self.db.conn.execute(
             "INSERT INTO xhs_tasks(id,type,payload_json) VALUES(?,?,?)",

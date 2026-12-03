@@ -106,7 +106,7 @@ def create_router(service: CreatorService, research: ResearchService,
 
     @router.post("/discover")
     def discover() -> dict[str, Any]:
-        return service.discover(retry_failed=True)
+        return service.discover(manual=True)
 
     @router.post("/draft")
     def draft(payload: Draft) -> dict[str, Any]:
