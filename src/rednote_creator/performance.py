@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
 from statistics import median
 from typing import TYPE_CHECKING, Any
@@ -691,6 +691,22 @@ class PerformanceService:
                 },
             )
 
+    def _publication_counts(self, owner_id: str, posts: list[dict[str, Any]]) -> dict[str, Any]:
+        # Dashboard rows already carry the owner's topic corrections and latest title.
+        topics = {post["note_id"]: post["topic"] for post in posts}
+        for note_id, title in self.db.conn.execute(
+            "SELECT note_id, json_extract(data_json, '$.title') FROM creator_posts "
+            "WHERE creator_id=?", (owner_id,),
+        ):
+            if note_id not in topics:
+                topics[note_id] = topic_for(title) if title else "待分类"
+        counts = Counter(topics.values())
+        return {
+            "total": len(topics),
+            "topics": [{"topic": topic, "count": count} for topic, count in
+                       sorted(counts.items(), key=lambda item: (-item[1], item[0]))],
+        }
+
     def report(self, period_start: date | None = None,
                period_end: date | None = None) -> dict[str, Any]:
         owner = self.service.owner()
@@ -803,6 +819,7 @@ class PerformanceService:
         ]
         return {
             "owner_id": identity,
+            "publication_counts": self._publication_counts(identity, posts),
             "sync": self.sync_status(),
             "posts": posts,
             "topics": topics,

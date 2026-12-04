@@ -86,6 +86,22 @@ def bind(subject: PerformanceService) -> None:
     )
 
 
+def test_profile_counts_merge_posts_and_respect_topic_edits(subject: PerformanceService) -> None:
+    subject.service.ingest({"posts": [
+        {"note_id": "home", "creator_id": "owner", "title": "论文评测"},
+        {"note_id": "other", "creator_id": "peer", "title": "其他作者"},
+    ]})
+    snapshot = batch()
+    extra = snapshot.posts[0].model_copy(update={"note_id": "dashboard", "title": "论文方法"})
+    subject.ingest(snapshot.model_copy(update={"posts": [*snapshot.posts, extra]}))
+    counts = subject.set_topic("note", "职场日记")["publication_counts"]
+    assert counts == {"total": 3, "topics": [
+        {"topic": "技术方法与实践", "count": 2}, {"topic": "职场日记", "count": 1},
+    ]}
+    subject.service.setup({"creator_id": "new"})
+    assert subject.report()["publication_counts"] == {"total": 0, "topics": []}
+
+
 def test_binding_and_account_isolation(subject: PerformanceService) -> None:
     assert subject.sync_status()["status"] == "needs_binding"
     assert not subject.sync_status()["due"]

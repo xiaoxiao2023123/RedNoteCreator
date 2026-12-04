@@ -141,6 +141,7 @@ async function main() {
     performancePost.metrics.impressions = metric(1000);
     performancePost.metrics.follows = metric(2, null);
     performanceFixture.posts.push(secondPerformancePost);
+    performanceFixture.publication_counts = { total: 3, topics: [{ topic: "实践方法", count: 2 }, { topic: "生活记录", count: 1 }] };
     const total = (value, count = 1, share_of_account = 1) => ({ value, count, missing_count: 0, as_of: "2026-11-26T09:00:00Z", share_of_account });
     const baseline = { status: "baseline", from_day: "2026-11-26", to_day: "2026-11-26", metrics: {} };
     const change = { status: "available", from_day: "2026-11-26", to_day: "2026-12-02", metrics: { views: { before: 100, after: 300, delta: 200, count: 1, excluded_count: 1, excluded_reasons: { missing_at_start: 1 }, from_as_of_start: "2026-11-26T09:00:00Z", from_as_of_end: "2026-11-26T09:00:00Z", to_as_of_start: "2026-12-02T08:00:00Z", to_as_of_end: "2026-12-02T08:00:00Z" } } };
@@ -479,6 +480,7 @@ async function main() {
     assert.ok(writes.includes("/api/creator/draft"));
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     assert.equal(await page.locator("#account #coverage").count(), 0);
+    assert.match(await page.locator("#publication-counts").innerText(), /已记录发稿 3 篇[\s\S]*实践方法 2 篇 · 生活记录 1 篇/);
     assert.ok(await page.locator(".section-nav").evaluate((el) => el.getBoundingClientRect().top >= document.querySelector(".topbar").getBoundingClientRect().bottom));
     await page.screenshot({ path: path.join(output, "desktop-test.png"), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });

@@ -431,6 +431,14 @@ function peerNoteLink(post) {
 }
 function render(data) {
   report = data; const sync = data.sync || {}; const posts = items(data.posts);
+  const counts = data.publication_counts;
+  const publications = $('publication-counts');
+  publications.hidden = !counts;
+  publications.replaceChildren();
+  if (counts) {
+    publications.append(node('strong', `已记录发稿 ${counts.total} 篇`));
+    if (counts.total) publications.append(node('p', counts.topics.map(({ topic, count }) => `${topic} ${count} 篇`).join(' · '), 'muted'));
+  }
   $('performance-sync-status').textContent = `${syncLabel(sync)}${sync.last_success_at ? ` · 最近成功 ${timeLabel(sync.last_success_at)}` : ''}${sync.next_attempt_at ? ` · 下次尝试 ${timeLabel(sync.next_attempt_at)}` : ''}${sync.error ? ` · ${sync.error}` : ''}`;
   $('performance-auto').checked = Boolean(sync.enabled); $('performance-auto').disabled = !owner;
   $('performance-sync').disabled = !owner || !sync.enabled || (!sync.dashboard_display_name || !sync.dashboard_account_number) || ['running', 'syncing'].includes(sync.status);
