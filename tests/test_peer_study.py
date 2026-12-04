@@ -59,10 +59,13 @@ def test_body_review_displays_four_but_profiles_and_metrics_follow_top_two(
         assert {n["likes"] for n in notes} == {2, 12, 31}
         assert {n["likes"] for n in notes if n["body"]} == {12, 31}
         assert not next(n for n in notes if n["likes"] == 2)["quotes"]
+        assert all("likes" not in n for pair in pack["comparisons"] for n in pair["own"])
         return {"explanations": [{
             "creator_id": pair["creator_id"],
             "content_comparison": "双方从实验过程切入，可参考同行补充操作步骤。",
+            "writing_takeaway": "用第一次看到异常结果的场景引出实验步骤。",
             "hypothesis": "日常记录的视角可对照，成因仍需更多证据",
+            "peer_like_notes": [n["sample_ref"] for n in pair["peer"] if n["quotes"]],
             "own_evidence": pair["own"][0]["quotes"][0]["evidence_id"],
             "peer_evidence": next(n["quotes"][0]["evidence_id"]
                                   for n in pair["peer"] if n["quotes"]),
@@ -156,6 +159,7 @@ def test_body_review_displays_four_but_profiles_and_metrics_follow_top_two(
         assert [p["creator_id"] for p in study["explanations"]] == ["z", "a"]
         assert study["sample_size"] == 5
         assert [p["side"] for p in study["explanations"][0]["sources"]] == ["own", "peer"]
+        assert {p["likes"] for p in study["explanations"][0]["like_sources"]} == {12, 31}
         assert study["explanations"][0]["hypothesis"] and not study["explanations"][1]["hypothesis"]
         assert "task_ids" not in study
         comparison = client.get("/api/creator/performance").json()["peer_comparison"]

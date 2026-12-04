@@ -157,7 +157,9 @@ async function main() {
     performanceFixture.peer_comparison.owner_id = state.owner.creator_id;
     performanceFixture.peer_comparison.confirmed[0].explanation = {
       content_comparison: '一个先给工作场景，一个先列实验步骤', hypothesis: '具体场景可能更容易产生共鸣',
+      writing_takeaway: '先写一次实际故障，再给复现步骤',
       sources: [{ ...post, side: 'peer', quote: '先把装置放进项目工作流里' }],
+      like_sources: [{ ...post, likes: 6 }],
     };
     performanceFixture.peer_comparison.confirmed[0].samples = {
       own: [{ ...post, body_status: 'read' }],
@@ -424,6 +426,7 @@ async function main() {
     assert.equal(await page.locator('#performance-period-form').isVisible(), false);
     assert.match(await page.locator("#performance-peer-content").textContent(), /公开同定位测试.*公开点赞累计.*未采集/);
     assert.match(await page.locator("#performance-peer-content").textContent(), /一个先给工作场景.*先把装置放进项目工作流里.*具体场景可能更容易产生共鸣.*同行更早发布的稿件.*5 赞/);
+    assert.match(await page.locator("#performance-peer-content").textContent(), /下一篇可以试.*先写一次实际故障.*同行点赞差异的可能因素.*6 赞/);
     assert.equal(await page.getByRole("heading", { name: "写法参考测试", exact: true }).count(), 0);
     assert.doesNotMatch(await page.locator("#performance-peer-content").textContent(), /同发布区间|近30天|所选时段发布样本/);
     assert.match(await page.locator("#performance-peer-content").textContent(), /各稿观察起止不同.*统一期间.*逐稿观察区间.*同行合成稿件A.*同行合成稿件B/);

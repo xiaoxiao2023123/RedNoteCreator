@@ -362,7 +362,15 @@ function renderPeerComparison() {
         evidence.append(node('strong', names[source.side]), peerNoteLink(source), node('blockquote', source.quote));
         card.append(evidence);
       }
-      if (peer.explanation.hypothesis) card.append(node('h4', '点赞差异的可能因素'), node('p', peer.explanation.hypothesis));
+      if (peer.explanation.writing_takeaway) card.append(node('h4', '下一篇可以试'), node('p', peer.explanation.writing_takeaway));
+      if (peer.explanation.hypothesis) {
+        card.append(node('h4', '同行点赞差异的可能因素'), node('p', peer.explanation.hypothesis));
+        for (const source of items(peer.explanation.like_sources)) {
+          const row = node('p', '', 'subtle');
+          row.append(peerNoteLink(source), document.createTextNode(` · ${source.likes} 赞`));
+          card.append(row);
+        }
+      }
     } else if (!busy) {
       card.append(node('p', peer.explanation ? '当前样本缺少一方可读正文。可先打开原帖补读。'
         : '可分析当前这批稿件的正文。', 'subtle'));
