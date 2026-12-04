@@ -20,7 +20,7 @@
 
 | 创作档案 | 改稿建议 |
 | --- | --- |
-| <a href="docs/images/creator-profile.png"><img src="docs/images/creator-profile.png" width="360" alt="大雨闪电的创作档案、采集数量和核心定位"></a> | <a href="docs/images/revision-guide.png"><img src="docs/images/revision-guide.png" width="360" alt="《20261102算法的周一》的修改原因、同行参考和验证方式"></a> |
+| <a href="docs/images/dayu-shandian-profile.png"><img src="docs/images/dayu-shandian-profile.png" width="360" alt="大雨闪电的创作档案、采集数量和核心定位"></a> | <a href="docs/images/dayu-shandian-revision.png"><img src="docs/images/dayu-shandian-revision.png" width="360" alt="《20261102算法的周一》的修改原因、同行参考和验证方式"></a> |
 | 查看采集数量、核心定位和写作风格。 | 每篇稿件一张卡片，展示修改建议、原因和同行参考。 |
 
 ## 从账号整体看历史表现
