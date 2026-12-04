@@ -406,13 +406,15 @@ footer {
 }
 select { display:block; width:100%; min-width:0; border:1px solid #d4dfd4; border-radius:8px; padding:10px 12px; background:#fcfdfb; color:var(--ink); font:inherit; margin-top:7px; }
 .button-row { display:flex; gap:10px; flex-wrap:wrap; margin:15px 0; }
-.research-consent { background:var(--soft); border:1px solid var(--line); border-radius:12px; padding:18px; margin:20px 0; font-size:13px; }
+.research-consent { margin:18px 0 10px; }
+.research-consent p { margin:0 0 10px; }
 .sample-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:9px; padding:10px 0; border-bottom:1px solid var(--line); font-size:13px; }
 .sample-row>a { flex:1 1 200px; }
 .error-text { color:#944832; }
 .research-work { margin:15px 0; padding:18px; border:1px solid var(--line); border-radius:10px; font-size:14px; }
 .research-citations { font-size:12px; color:var(--muted); margin-top:12px; }
 .research-citations>div { margin:10px 0; }
+.research-citations>strong { margin-inline-end:8px; }
 .research-citations blockquote { margin:5px 0; border-left:3px solid #b4cbb9; padding:4px 12px; white-space:pre-wrap; }
 .rewrite-text { background:#f4f7f0; padding:14px; border-radius:8px; white-space:pre-wrap; }
 #research-report p,#research-report li,#research-status,#model-status { overflow-wrap:anywhere; }
@@ -466,6 +468,8 @@ select { display:block; width:100%; min-width:0; border:1px solid #d4dfd4; borde
 .performance-conversion-result p:last-child { margin-bottom:0; }
 .performance-conversion > label { max-width:480px; }
 .performance-filters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin:18px 0; }
+#performance-peer-controls { display:flex; gap:10px 16px; align-items:end; flex-wrap:wrap; }
+#performance-peer-controls p { flex-basis:100%; margin:0; }
 .performance-overview { margin:18px 0; }
 .performance-overview small { display:block; margin-top:5px; font-size:12px; }
 #performance-comparison-content .performance-table th:first-child { min-width:230px; max-width:360px; }

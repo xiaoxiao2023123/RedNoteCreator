@@ -568,7 +568,8 @@ def test_period_api_filters_publications_and_rejects_incomplete_intervals(
         assert data['period_analysis']['publications']['post_count'] == 1
         assert data['period_analysis']['account']['status'] == 'missing'
         assert data['peer_comparison']['owner_id'] == 'owner'
-        assert data['peer_comparison']['period']['label'] == '所选时段发布样本'
+        assert data['peer_comparison']['period'] is None
+        assert data['peer_comparison']['recent_count'] == 5
         empty = client.get(
             '/api/creator/performance?period_start=2026-01-02&period_end=2026-01-02').json()
         assert empty['period_analysis']['publications']['post_count'] == 0

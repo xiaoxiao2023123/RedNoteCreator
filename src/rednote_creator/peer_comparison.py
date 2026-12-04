@@ -1,6 +1,7 @@
 """Compare confirmed peers using public samples and actual local observations only."""
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
@@ -17,6 +18,7 @@ METRICS = {"likes": "like_count", "collects": "collect_count", "comments": "comm
 HISTORY_DAYS = 90
 MAX_HISTORY = 20_000
 MAX_SAMPLE = 300
+DEFAULT_RECENT_COUNT = 5
 
 
 def initialize(service: CreatorService) -> None:
@@ -80,6 +82,14 @@ def _summary(posts: list[dict[str, Any]]) -> dict[str, Any]:
         metrics[name] = {"known_posts": len(values), "total": sum(values) if values else None,
                          "median": median(values) if values else None}
     return {"posts": len(posts), "metrics": metrics}
+
+
+def _recent_key(own: list[dict[str, Any]], peer: list[dict[str, Any]]) -> str:
+    def inputs(posts: list[dict[str, Any]]) -> list[list[Any]]:
+        return [[p["note_id"], p["title"], p["published_at"], p["content_type"],
+                 p.get("body") if p.get("detail_read") else None] for p in posts]
+
+    return hashlib.sha256(json.dumps([inputs(own), inputs(peer)]).encode()).hexdigest()
 
 
 def _private_own_notes(service: CreatorService, owner_id: str) -> set[str]:
@@ -158,7 +168,7 @@ def _change(service: CreatorService, owner_id: str, creator_id: str,
 def build_peer_comparison(
     service: CreatorService, owner_id: str | None = None,
     period_start: date | None = None, period_end: date | None = None,
-    *, shortlist: list[dict[str, Any]] | None = None,
+    *, shortlist: list[dict[str, Any]] | None = None, recent_count: int | None = None,
 ) -> dict[str, Any]:
     """No model invocation or qualification by shared topic; no popularity ranking."""
     now = current_time().astimezone(UTC)
@@ -198,6 +208,11 @@ def build_peer_comparison(
             "即使同体裁和发布区间一致，稿龄、粉丝规模及流量来源也可能不同，不据此排名。",
         ],
     }
+    if recent_count is not None:
+        result.update(period=None, previous_period=None, recent_count=recent_count, scope_note=(
+            f"按各账号已采集作品的实际发布时间，各取最近 {recent_count} 篇公开稿件。"
+            "赞藏评为已见累计值，正文覆盖逐篇标注。"))
+        result["limitations"][3] = "发布时间未知的作品不参与排序。各账号发稿间隔与稿龄可能不同。"
     if owner_id is None:
         owner_id = (service.owner() or {}).get("creator_id", "")
     if not owner_id or not service.db.conn.execute(
@@ -234,8 +249,11 @@ def build_peer_comparison(
             key=lambda item: (item[0], item[1]["note_id"]), reverse=True,
         )][:MAX_SAMPLE]
 
-    own_previous = within(own, previous_start, previous_end)
-    own = within(own, start, end)
+    def recent(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return within(posts, datetime.min.replace(tzinfo=UTC), now)[:recent_count]
+
+    own_previous = within(own, previous_start, previous_end) if recent_count is None else []
+    own = within(own, start, end) if recent_count is None else recent(own)
     for creator_id in ordered_peers:
         posts = peers.get(creator_id, [])
         relation = relations.get(creator_id, {})
@@ -248,24 +266,23 @@ def build_peer_comparison(
         category = {"same_position": "confirmed", "writing_reference": "writing_references",
                     "not_comparable": "excluded"}.get(item["relation"], "pending")
         if category == "confirmed":
-            current = within(posts, start, end)
-            previous = within(posts, previous_start, previous_end)
+            current = within(posts, start, end) if recent_count is None else recent(posts)
+            previous = within(posts, previous_start, previous_end) if recent_count is None else []
             if shortlist is not None:
                 item["rank"] = relation["rank"]
-                liked = sorted((p for p in current if p.get("like_count") is not None),
-                               key=lambda p: p["like_count"])
-                # Show material from both ends and the middle, including ordinary posts.
-                examples = ([liked[0], liked[len(liked) // 2], liked[-1]] if liked else [])
-                item["examples"] = list({p["note_id"]: p for p in examples + current[:3]}.values())
+            if recent_count is not None:
+                item["sample_posts"] = {"own": own, "peer": current}
+                item["sample_key"] = _recent_key(own, current)
             item["account"] = {}
             for key, current_posts, previous_posts in (
                 ("own", own, own_previous), ("peer", current, previous),
             ):
                 summary = _summary(current_posts)
                 dates = [value for p in current_posts if (value := publication_time(p)) is not None]
+                if recent_count is None:
+                    summary.update(previous_posts=len(previous_posts),
+                                   observed_post_delta=len(current_posts) - len(previous_posts))
                 summary.update(
-                    previous_posts=len(previous_posts),
-                    observed_post_delta=len(current_posts) - len(previous_posts),
                     first_published_at=min(dates).isoformat() if dates else None,
                     last_published_at=max(dates).isoformat() if dates else None,
                 )
@@ -282,9 +299,10 @@ def build_peer_comparison(
                     "peer_change": _change(service, owner_id, creator_id, b),
                 })
             item["sample_status"] = "comparable" if item["strata"] else "insufficient"
-            item["sample_note"] = (
-                "同发布区间的公开样本；下方按体裁细分。" if item["strata"]
-                else "缺少双方同体裁样本；账号层仅描述各自已见公开内容，不作公平排名。")
+            if recent_count is None:
+                item["sample_note"] = (
+                    "同发布区间的公开样本；下方按体裁细分。" if item["strata"]
+                    else "缺少双方同体裁样本；账号层仅描述各自已见公开内容，不作公平排名。")
         result[category].append(item)
     if result["confirmed"]:
         result["status"] = "ready"

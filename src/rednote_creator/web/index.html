@@ -57,8 +57,8 @@
         <div class="button-row"><button id="research-prepare" class="secondary" type="button">补读代表作品</button><button id="research-resample" class="secondary" type="button">重新选样</button><button id="research-refresh" class="secondary" type="button">刷新状态</button></div>
         <p class="muted">同行默认仅选有已知发布时间、且近 30 天发布过作品的账号；日期未知不视为活跃。</p><p id="research-ready" class="muted"></p>
       </details>
-      <div class="research-consent"><p id="research-disclosure">保存配置后，后台会安排首轮分析；查看或刷新页面不会反复调用模型。</p><button id="research-run" type="button" disabled>重新分析</button></div>
-      <p id="research-status" role="status" aria-live="polite"></p>
+      <div class="research-consent"><p id="research-disclosure" class="subtle">保存配置后，后台会安排首轮分析；查看或刷新页面不会反复调用模型。</p><button id="research-run" type="button" disabled>重新分析</button></div>
+      <p id="research-status" class="subtle" role="status" aria-live="polite"></p>
       </div>
     </section>
     <section class="panel" id="similar-creators" aria-labelledby="similar-creators-title">
@@ -89,7 +89,15 @@
         <div id="performance-comparison-content"></div>
         <details id="performance-post-detail" class="group"><summary>查看单篇指标与原始证据</summary><label>选择稿件<select id="performance-post-select"><option value="">等待后台数据</option></select></label><div id="performance-post-content"><p class="empty">尚未保存稿件记录；可以导入历史数据或在数据设置中安排采集。</p></div></details>
       </div>
-      <div id="performance-peers" role="tabpanel" aria-labelledby="performance-tab-peers" hidden><div id="performance-peer-content"></div></div>
+      <div id="performance-peers" role="tabpanel" aria-labelledby="performance-tab-peers" hidden>
+        <div id="performance-peer-controls" class="performance-filters" hidden>
+          <label>每个账号的稿件数<select id="performance-peer-size"><option value="5">最近 5 篇</option><option value="3">最近 3 篇</option></select></label>
+          <button id="performance-peer-run" type="button">分析最近稿件</button>
+          <p class="subtle">分析会将可读正文和公开互动发送给所选模型，可能产生用量费用。</p>
+        </div>
+        <p id="performance-peer-feedback" class="subtle" role="status" aria-live="polite"></p>
+        <div id="performance-peer-content"></div>
+      </div>
       <details class="group" id="performance-advice-details"><summary>最近两篇的统计线索</summary><p class="subtle">这里只提供后台统计参考；正文改稿、同行做法和账号定位请看模型报告。</p><div id="performance-advice"><p class="empty">有真实后台记录后，再生成有依据的建议。</p></div></details>
       <details id="performance-data-settings" class="group"><summary>数据设置与采集状态</summary><p class="subtle">采集用于补充现有记录，失败或暂停不影响查看已保存的分析。</p><div class="performance-sync-bar"><label class="check-label"><input id="performance-auto" type="checkbox" disabled>每天自动保存</label><button id="performance-sync" type="button" disabled>同步后台数据</button></div><p id="performance-sync-status" role="status" aria-live="polite">正在读取同步状态…</p>
       <details id="performance-binding"><summary>确认创作者后台账号</summary><p class="muted">先在同一个 Chrome 中登录<a href="https://creator.xiaohongshu.com/statistics/data-analysis" target="_blank" rel="noopener noreferrer">小红书创作者后台</a>。扩展会先核对后台首页的小红书号和显示名，再保存指标。请以后台实际显示为准；小红书号与主页链接中的账号 ID 不同。切换后台账号或改名后，请重新确认。</p><form id="performance-binding-form" class="form-grid"><label class="wide">后台右上角显示的账号名称<input id="performance-dashboard-name" maxlength="200" required autocomplete="off"></label><label class="wide">后台首页的小红书号<input id="performance-account-number" maxlength="100" required autocomplete="off" placeholder="小红书账号一栏的号码"><small>用于防止同名账号的数据混入；不是手机号，也不是主页链接中的 24 位 ID。</small></label><label class="check-label wide"><input id="performance-binding-confirm" type="checkbox" required>我确认这个后台属于当前工作台账号：<span id="performance-owner-name">尚未连接</span></label><div class="wide"><button id="performance-bind" type="submit" disabled>确认并保存</button></div></form></details>

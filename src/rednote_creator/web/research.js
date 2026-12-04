@@ -91,7 +91,7 @@ function renderCorePositioning(core, data = {}) {
   renderPeerStudy(core, data.peer_study);
 }
 function renderPeerStudy(core, study) {
-  const busy = ["searching", "ranking", "reading", "reviewing", "collecting", "explaining"].includes(study?.status);
+  const busy = ["searching", "ranking", "reading", "reviewing", "collecting", "reading_recent", "explaining"].includes(study?.status);
   const button = $("creator-positioning-discover");
   button.disabled = discovering || busy || core?.status !== "ready" || core.discovery?.status !== "ready";
   button.textContent = study?.status === "complete" ? "重新搜索并分析"

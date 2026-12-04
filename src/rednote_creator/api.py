@@ -23,6 +23,7 @@ class SampleSelection(BaseModel):
 
 class PeerStudyRequest(BaseModel):
     refresh: bool = False
+    sample_size: Literal[3, 5] | None = None
 
 
 def create_router(service: CreatorService, research: ResearchService,
@@ -115,7 +116,9 @@ def create_router(service: CreatorService, research: ResearchService,
     @router.post("/peer-study", status_code=202)
     def run_peer_study(payload: PeerStudyRequest) -> dict[str, Any]:
         try:
-            return research.peer_study.start(refresh=payload.refresh)
+            return research.peer_study.start(
+                refresh=payload.refresh, sample_size=payload.sample_size,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

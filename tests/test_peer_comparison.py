@@ -239,6 +239,26 @@ def test_selected_publication_period_reports_public_account_totals_and_posting_c
     assert summary["peer"]["first_published_at"] is not None
 
 
+@pytest.mark.parametrize("size", [3, 5])
+def test_recent_posts_are_counted_independently_across_publication_gaps(
+    creator: CreatorService, size: int,
+) -> None:
+    creator.ingest({"posts": [
+        post(f"{author}-{day}", author, published_at=f"2024-{month}-{day:02}T00:00:00Z")
+        for author, month in (("owner", "12"), ("peer", "06")) for day in range(1, 7)
+    ] + [post("unknown-date", "peer", published_at=None, like_count=999)]})
+    result = build_peer_comparison(creator, recent_count=size, shortlist=[{
+        "creator_id": "peer", "rank": 1, "reason": "已读两位正文", "display_name": "同行",
+    }])
+    card = result["confirmed"][0]
+    assert result["period"] is None
+    for side, author in (("own", "owner"), ("peer", "peer")):
+        assert [p["note_id"] for p in card["sample_posts"][side]] == [
+            f"{author}-{i}" for i in range(6, 6 - size, -1)
+        ]
+    assert card["account"]["peer"]["posts"] == size
+
+
 def test_known_private_own_notes_never_enter_public_totals_counts_or_changes(
     creator: CreatorService, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

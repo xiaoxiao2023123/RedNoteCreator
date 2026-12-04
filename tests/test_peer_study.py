@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastapi.testclient import TestClient
 from test_positioning import save_positioning_report
 
-from rednote_creator import peer_study
 from rednote_creator.app import create_app
 from rednote_creator.llm import ModelClient, ModelSettings
 from rednote_creator.peer_study import EXPLAIN_PROMPT, RANK_PROMPT, REVIEW_PROMPT, PeerStudy
@@ -33,7 +31,6 @@ def note(author: str, *, likes: int = 3) -> dict[str, Any]:
 def test_body_review_displays_four_but_profiles_and_metrics_follow_top_two(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(peer_study, "current_time", lambda: datetime(2025, 1, 20, tzinfo=UTC))
     calls = []
     prospects = ("z", "a", "b", "c", "d")
     final_order = ("z", "a", "c", "b")
@@ -57,15 +54,19 @@ def test_body_review_displays_four_but_profiles_and_metrics_follow_top_two(
                                     "evidence_id": evidence[author], "quote": "模型另写的引文"}
                                    for author in final_order], "commentary": "额外说明"}, {}
         assert prompt == EXPLAIN_PROMPT
-        assert [c["creator_id"] for c in pack["comparisons"]] == ["z"]
-        notes = pack["comparisons"][0]["notes"]
+        assert [c["creator_id"] for c in pack["comparisons"]] == ["z", "a"]
+        notes = pack["comparisons"][0]["peer"]
         assert {n["likes"] for n in notes} == {2, 12, 31}
-        assert {n["likes"] for n in notes if n["body"]} == {12}
+        assert {n["likes"] for n in notes if n["body"]} == {12, 31}
+        assert not next(n for n in notes if n["likes"] == 2)["quotes"]
         return {"explanations": [{
-            "creator_id": "z",
+            "creator_id": pair["creator_id"],
+            "content_comparison": "双方从实验过程切入，可参考同行补充操作步骤。",
             "hypothesis": "日常记录的视角可对照，成因仍需更多证据",
-            "note_ids": ["z-note"],
-        }]}, {}
+            "own_evidence": pair["own"][0]["quotes"][0]["evidence_id"],
+            "peer_evidence": next(n["quotes"][0]["evidence_id"]
+                                  for n in pair["peer"] if n["quotes"]),
+        } for pair in pack["comparisons"]]}, {}
 
     monkeypatch.setattr(ModelClient, "generate", generate)
     app = create_app(tmp_path, task_interval_seconds=0)
@@ -75,12 +76,15 @@ def test_body_review_displays_four_but_profiles_and_metrics_follow_top_two(
     ))
     with TestClient(app, base_url="http://127.0.0.1:18421") as client:
         service.setup({"creator_id": "own"})
-        service.ingest({"posts": [note("own"), note("outside-search")]})
+        service.ingest({"posts": [note("own") | {"body": quote, "detail_read": True},
+                                  note("outside-search")]})
         save_positioning_report(service)
         own_task = client.get("/api/tasks/next", headers=HEADERS).json()
         client.post("/api/tasks/result", headers=HEADERS, json={
             "task_id": own_task["id"], "status": "empty",
         }).raise_for_status()
+        invalid = client.post("/api/creator/peer-study", headers=HEADERS, json={"sample_size": 4})
+        assert invalid.status_code == 422
         response = client.post("/api/creator/peer-study", headers=HEADERS, json={})
         assert response.status_code == 202
         search_task = client.get("/api/tasks/next", headers=HEADERS).json()
@@ -122,26 +126,58 @@ def test_body_review_displays_four_but_profiles_and_metrics_follow_top_two(
             notes = [note(author, likes=12)]
             if author == "z":
                 notes.extend(note(author, likes=value) | {
-                    "note_id": f"z-{value}", "body": "从列表得到的未核对摘要",
+                    "note_id": f"z-{value}", "published_at": "2024-12-03T00:00:00Z",
+                    "url": f"https://www.xiaohongshu.com/explore/z-{value}",
+                    "body": "从列表得到的未核对摘要",
                 }
                              for value in (2, 31))
             client.post("/api/tasks/result", headers=HEADERS, json={
                 "task_id": task["id"], "status": "ok", "notes": notes,
             }).raise_for_status()
+        wait_status("reading_recent")
+        assert calls == [RANK_PROMPT, REVIEW_PROMPT]
+        remaining = {"z-2", "z-31"}
+        for _ in range(len(remaining)):
+            task = client.get("/api/tasks/next?capabilities=detail", headers=HEADERS).json()
+            note_id = task["note_id"]
+            assert task["type"] == "detail" and note_id in remaining
+            remaining.remove(note_id)
+            read = note("z", likes=int(note_id.split("-")[1])) | {
+                "note_id": note_id, "published_at": "2024-12-03T00:00:00Z",
+                "url": f"https://www.xiaohongshu.com/explore/{note_id}",
+                "body": quote if note_id == "z-31" else "", "detail_read": True,
+            }
+            client.post("/api/tasks/result", headers=HEADERS, json={
+                "task_id": task["id"], "status": "ok", "notes": [read],
+            }).raise_for_status()
         study = wait_status("complete")
         assert [p["creator_id"] for p in study["candidates"]] == list(final_order)
         assert all(p["sources"][0]["quote"] == quote for p in study["candidates"])
         assert [p["creator_id"] for p in study["explanations"]] == ["z", "a"]
-        assert "对方 3 篇" in study["explanations"][0]["observation"]
-        assert "你有 1 篇" in study["explanations"][0]["observation"]
-        assert study["explanations"][1]["sources"] == []
+        assert study["sample_size"] == 5
+        assert [p["side"] for p in study["explanations"][0]["sources"]] == ["own", "peer"]
+        assert study["explanations"][0]["hypothesis"] and not study["explanations"][1]["hypothesis"]
         assert "task_ids" not in study
         comparison = client.get("/api/creator/performance").json()["peer_comparison"]
         assert [p["creator_id"] for p in comparison["confirmed"]] == ["z", "a"]
-        assert all(row["explanation"] and "examples" not in row for row in comparison["confirmed"])
+        assert all(row["explanation"] and "sample_posts" not in row
+                   for row in comparison["confirmed"])
+        assert comparison["period"] is None
+        row = comparison["confirmed"][0]
+        assert row["account"]["peer"]["posts"] == 3
+        assert {p["note_id"]: p["body_status"] for p in row["samples"]["peer"]} == {
+            "z-note": "read", "z-31": "read", "z-2": "empty",
+        }
+        filtered = client.get("/api/creator/performance?period_start=2025-01-12"
+                              "&period_end=2025-01-12").json()["peer_comparison"]
+        assert filtered == comparison
         client.post("/api/creator/peer-study", headers=HEADERS, json={}).raise_for_status()
         research.peer_study.advance()
         assert calls == [RANK_PROMPT, REVIEW_PROMPT, EXPLAIN_PROMPT]
+        service.ingest({"posts": [note("z") | {"note_id": "new-z", "title": "更新了"}]})
+        current = client.get("/api/creator/performance").json()["peer_comparison"]
+        assert current["confirmed"][0]["explanation"] is None
+        assert current["confirmed"][1]["explanation"] is not None
         service.setup({"creator_id": "other"})
         assert client.get("/api/creator/research-state").json()["peer_study"] == {}
 

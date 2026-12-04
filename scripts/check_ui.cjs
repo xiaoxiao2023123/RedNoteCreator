@@ -153,12 +153,15 @@ async function main() {
       ], posts: performanceFixture.posts,
     };
     const publicMetrics = { likes: { known_posts: 2, total: 10, median: 5 }, collects: { known_posts: 0, total: null, median: null }, comments: { known_posts: 2, total: 0, median: 0 } };
-    performanceFixture.peer_comparison = { status: "ready", period: { start: "2026-11-02T00:00:00Z", end: "2026-12-02T00:00:00Z", label: "近30天发布样本" }, confirmed: [{ creator_id: "synthetic-peer", display_name: "公开同定位测试", relation: "same_position", reason: "同为个人实践日记", strata: [{ content_type: "image", own: { posts: 2, metrics: publicMetrics }, peer: { posts: 2, metrics: publicMetrics }, own_change: { status: "unknown" }, peer_change: { status: "unknown" } }] }], writing_references: [{ display_name: "写法参考测试", relation: "writing_reference", reason: "身份不同" }], excluded: [{ display_name: "机构候选测试", reason: "定位不同" }], pending: [], limitations: ["公开样本不含同行私密后台；不同观察跨度不能排名"] };
+    performanceFixture.peer_comparison = { status: "ready", recent_count: 5, scope_note: "各账号各取最近 5 篇", confirmed: [{ creator_id: "synthetic-peer", display_name: "公开同定位测试", relation: "same_position", reason: "同为个人实践日记", strata: [{ content_type: "image", own: { posts: 2, metrics: publicMetrics }, peer: { posts: 2, metrics: publicMetrics }, own_change: { status: "unknown" }, peer_change: { status: "unknown" } }] }], writing_references: [{ display_name: "写法参考测试", relation: "writing_reference", reason: "身份不同" }], excluded: [{ display_name: "机构候选测试", reason: "定位不同" }], pending: [], limitations: ["公开样本不含同行私密后台；不同观察跨度不能排名"] };
     performanceFixture.peer_comparison.owner_id = state.owner.creator_id;
-    performanceFixture.peer_comparison.explanation_period = { start: '2026-11-02', end: '2026-12-02' };
     performanceFixture.peer_comparison.confirmed[0].explanation = {
-      observation: '单篇点赞中位数相同', hypothesis: '具体场景可能更容易产生共鸣', limitation: '样本较少',
-      sources: [{ ...post, likes: 5 }],
+      content_comparison: '一个先给工作场景，一个先列实验步骤', hypothesis: '具体场景可能更容易产生共鸣',
+      sources: [{ ...post, side: 'peer', quote: '先把装置放进项目工作流里' }],
+    };
+    performanceFixture.peer_comparison.confirmed[0].samples = {
+      own: [{ ...post, body_status: 'read' }],
+      peer: [{ ...post, title: '同行更早发布的稿件', published_at: '2026-08-02T00:00:00Z', body_status: 'read', likes: 5 }],
     };
     performanceFixture.peer_comparison.confirmed[0].account = {
       own: { posts: 2, previous_posts: 1, metrics: publicMetrics },
@@ -272,6 +275,12 @@ async function main() {
           references: [post], limitations: [],
         };
         if (url.pathname.endsWith("/peer-study")) {
+          const payload = request.postDataJSON();
+          if (payload.sample_size) {
+            performanceFixture.peer_comparison.recent_count = payload.sample_size;
+            performanceFixture.peer_comparison.study_message = '已分析每个账号的最近 3 篇';
+            return route.fulfill({ json: { message: performanceFixture.peer_comparison.study_message } });
+          }
           const candidates = [1, 2, 3, 4].map((rank) => ({
             creator_id: `model-peer-${rank}`, rank, display_name: "模型选中的账号", reason: "个人记录的表达方式 <img src=x>",
             sources: [{ ...post, quote: "这段是模型核对过的正文" }],
@@ -412,11 +421,23 @@ async function main() {
     assert.match(await page.locator("#performance-account-content").textContent(), /不等于账号净增/);
     assert.match(await page.locator("#performance-advice").textContent(), /如何验证：比较第 7 天/);
     await page.locator("#performance-tab-peers").click();
-    assert.match(await page.locator("#performance-peer-content").textContent(), /公开同定位测试.*公开点赞合计.*未采集/);
-    assert.match(await page.locator("#performance-peer-content").textContent(), /单篇点赞中位数相同.*具体场景可能更容易产生共鸣.*5 赞/);
+    assert.equal(await page.locator('#performance-period-form').isVisible(), false);
+    assert.match(await page.locator("#performance-peer-content").textContent(), /公开同定位测试.*公开点赞累计.*未采集/);
+    assert.match(await page.locator("#performance-peer-content").textContent(), /一个先给工作场景.*先把装置放进项目工作流里.*具体场景可能更容易产生共鸣.*同行更早发布的稿件.*5 赞/);
     assert.equal(await page.getByRole("heading", { name: "写法参考测试", exact: true }).count(), 0);
-    assert.match(await page.locator("#performance-peer-content").textContent(), /没有同行的曝光、停留、涨粉/);
+    assert.doesNotMatch(await page.locator("#performance-peer-content").textContent(), /同发布区间|近30天|所选时段发布样本/);
     assert.match(await page.locator("#performance-peer-content").textContent(), /各稿观察起止不同.*统一期间.*逐稿观察区间.*同行合成稿件A.*同行合成稿件B/);
+    await page.locator('#performance-peer-size').selectOption('3');
+    const peerRun = page.waitForRequest((request) => request.url().endsWith('/peer-study') && request.method() === 'POST');
+    await page.locator('#performance-peer-run').click();
+    assert.deepEqual((await peerRun).postDataJSON(), { sample_size: 3 });
+    await page.getByText('已分析每个账号的最近 3 篇', { exact: true }).waitFor();
+    const typography = await page.locator('#research-disclosure').evaluate((node) => ({
+      disclosure: parseFloat(getComputedStyle(node).fontSize),
+      button: parseFloat(getComputedStyle(document.querySelector('#research-run')).fontSize),
+      status: parseFloat(getComputedStyle(document.querySelector('#research-status')).fontSize),
+    }));
+    assert.ok(typography.disclosure < typography.button && typography.status < typography.button);
     await page.locator("#performance-data-settings > summary").click();
     await page.locator("#performance-sync").click();
     await page.getByText("已请求同步。保持 Chrome", { exact: false }).waitFor();
