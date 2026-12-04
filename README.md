@@ -20,10 +20,10 @@
 
 以下是「大雨闪电」的工作台截图。点击图片可查看原图。
 
-| 创作档案 | 改稿建议 |
+| 创作档案 | 账号数据对比 |
 | --- | --- |
-| <a href="docs/images/dayu-shandian-profile.png"><img src="docs/images/dayu-shandian-profile.png" width="360" alt="大雨闪电的创作档案、采集数量和核心定位"></a> | <a href="docs/images/dayu-shandian-revision.png"><img src="docs/images/dayu-shandian-revision.png" width="360" alt="《20261102算法的周一》的修改原因、同行参考和验证方式"></a> |
-| 查看核心定位和写作风格。 | 每篇稿件一张卡片，展示修改建议、原因和同行参考。 |
+| <a href="docs/images/dayu-shandian-profile.png"><img src="docs/images/dayu-shandian-profile.png" width="360" alt="大雨闪电的创作档案、主题分布和核心定位"></a> | <a href="docs/images/dayu-shandian-performance.png"><img src="docs/images/dayu-shandian-performance.png" width="360" alt="大雨闪电的稿件对比筛选和后台指标"></a> |
+| 查看发稿总数、主题分布和核心定位。 | 按主题、体裁和比较窗口筛选稿件，查看曝光、观看、收藏和归因关注。 |
 
 ## 从账号整体看历史表现
 
