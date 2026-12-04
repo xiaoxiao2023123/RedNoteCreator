@@ -675,6 +675,14 @@ async function main() {
     assert.match(await page.locator("#research-report").textContent(), /本报告冻结的标题分组选样范围.*本次选中 5 篇/);
     assert.equal(await page.locator(".research-revision").count(), 2);
     assert.deepEqual(await page.locator(".research-revision").evaluateAll((cards) => cards.map((card) => card.querySelectorAll(".research-change").length)), [3, 1]);
+    const revisionSurfaces = await page.locator(".research-revision").evaluateAll((cards) => cards.map((card) => ({
+      hasTint: getComputedStyle(card).backgroundColor !== "rgba(0, 0, 0, 0)",
+      sharedSurface: [...card.querySelectorAll(".research-change")].every((change) => {
+        const style = getComputedStyle(change);
+        return style.backgroundColor === "rgba(0, 0, 0, 0)" && parseFloat(style.borderTopWidth) > 0;
+      }),
+    })));
+    assert.ok(revisionSurfaces.every(({ hasTint, sharedSurface }) => hasTint && sharedSurface));
     assert.equal(await page.locator(".research-own-evidence").evaluate((element) => element.open), false);
     assert.equal(await page.locator(".research-peers > .research-work > h4").textContent(), "测试同行");
     assert.match(await page.locator(".research-peers").textContent(), /仅作写法参照.*入选理由/);

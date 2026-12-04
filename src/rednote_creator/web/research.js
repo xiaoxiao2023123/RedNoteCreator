@@ -179,7 +179,7 @@ function revisionCard(revision, sources, index) {
   const source = sources.get(revision.source_id);
   card.append(node("h4", `最近第 ${index + 1} 篇`), sourceLink(source), labeled("发稿时间", publicationTime(source?.published_at), "subtle"), node("p", revision.diagnosis));
   for (const [number, change] of rows(revision.changes).entries()) {
-    const action = node("article", "", "suggestion research-change");
+    const action = node("section", "", "research-change");
     action.append(node("h4", `${number + 1}. ${change.action}`), labeled("为什么改", change.reason));
     const peer = change.peer_example;
     if (peer) {

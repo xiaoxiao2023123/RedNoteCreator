@@ -416,7 +416,7 @@ select { display:block; width:100%; min-width:0; border:1px solid #d4dfd4; borde
 .research-citations>div { margin:10px 0; }
 .research-citations>strong { margin-inline-end:8px; }
 .research-citations blockquote { margin:5px 0; border-left:3px solid #b4cbb9; padding:4px 12px; white-space:pre-wrap; }
-.rewrite-text { background:#f4f7f0; padding:14px; border-radius:8px; white-space:pre-wrap; }
+.rewrite-text { border-inline-start:2px solid var(--line); padding-inline-start:12px; white-space:pre-wrap; }
 #research-report p,#research-report li,#research-status,#model-status { overflow-wrap:anywhere; }
 #research-report h4 { margin:18px 0 8px; }
 .research-position-summary { font-size:17px; line-height:1.8; }
@@ -435,8 +435,32 @@ select { display:block; width:100%; min-width:0; border:1px solid #d4dfd4; borde
 #creator-positioning-evidence-content>article { border-top:1px solid var(--line); padding:12px 0; }
 #creator-positioning-evidence-content>article p { margin:5px 0; }
 @media(max-width:760px) { .creator-positioning { padding:18px; } }
-.research-change>h4 { margin-top:0 !important; }
-.research-revision>h4 { margin-top:0 !important; color:var(--muted); }
+.research-revision {
+  background: var(--soft);
+  margin-block: 12px;
+}
+#research-report .research-revision > h4,
+#research-report .research-change > h4 {
+  margin: 0 0 6px;
+}
+.research-revision > h4 { color: var(--muted); }
+.research-revision > p,
+.research-change > p { margin: 5px 0; }
+.research-change {
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.research-revision > p + .research-change { margin-top: 10px; }
+.research-change > details {
+  margin-top: 5px;
+  padding-top: 0;
+  border-top: 0;
+}
+.research-revision > details {
+  margin-top: 0;
+  padding-top: 9px;
+}
 #research-report details>summary { font-size:13px; }
 @media(max-width:760px) { .research-position-facets { grid-template-columns:1fr; gap:14px; } .research-work { padding:14px; } }
 .automation-status { margin:20px 0; padding:14px 16px; background:var(--soft); border:1px solid var(--line); border-radius:10px; font-size:14px; }
