@@ -51,9 +51,11 @@ def test_body_review_displays_four_but_profiles_and_metrics_follow_top_two(
         if prompt == REVIEW_PROMPT:
             assert [c["creator_id"] for c in pack["candidates"]] == ["z", "a", "b", "c"]
             assert all(quote in c["notes"][0]["body"] for c in pack["candidates"])
-            return {"candidates": [{"creator_id": author, "reason": "正文记录了亲历实验",
-                                    "evidence": [{"note_id": f"{author}-note", "quote": quote}]}
-                                   for author in final_order]}, {}
+            evidence = {c["creator_id"]: c["notes"][0]["quotes"][0]["evidence_id"]
+                        for c in pack["candidates"]}
+            return {"candidates": [{"reason": "正文记录了亲历实验",
+                                    "evidence_id": evidence[author], "quote": "模型另写的引文"}
+                                   for author in final_order], "commentary": "额外说明"}, {}
         assert prompt == EXPLAIN_PROMPT
         assert [c["creator_id"] for c in pack["comparisons"]] == ["z"]
         assert {n["likes"] for n in pack["comparisons"][0]["notes"]} == {2, 12, 31}
@@ -140,17 +142,18 @@ def test_body_review_displays_four_but_profiles_and_metrics_follow_top_two(
         assert client.get("/api/creator/research-state").json()["peer_study"] == {}
 
 
-@pytest.mark.parametrize(("note_id", "quote"), [
-    ("candidate-note", "相似的标题不能作为正文"),
-    ("another-note", "这一句写在另一位作者的正文里"),
-])
-def test_review_rejects_title_or_cross_author_citation(note_id: str, quote: str) -> None:
+def test_review_resolves_author_and_verbatim_excerpt_and_skips_invalid_choices() -> None:
     pack = {"candidates": [{"creator_id": "candidate", "notes": [{
-        "note_id": "candidate-note", "title": "相似的标题不能作为正文", "body": "另有正文文本。",
-    }]}, {"creator_id": "another", "notes": [{
-        "note_id": "another-note", "body": "这一句写在另一位作者的正文里",
+        "note_id": "candidate-note",
+        "quotes": [{"evidence_id": "E1", "text": "真实发表的原文在此。"}],
     }]}]}
-    raw = {"candidates": [{"creator_id": "candidate", "reason": "示例",
-                           "evidence": [{"note_id": note_id, "quote": quote}]}]}
+    invalid = {"reason": "无对应原文", "evidence_id": "E2"}
+    valid = {"creator_id": "another", "reason": "找到原文", "evidence_id": "E1"}
+    accounts = [{"creator_id": "candidate"}]
+    posts = {"candidate-note": note("candidate")}
+    result = PeerStudy._reviewed({"candidates": [invalid, valid, valid]}, pack, posts, accounts)
+    assert len(result) == 1
+    assert result[0]["creator_id"] == "candidate"
+    assert result[0]["sources"][0]["quote"] == "真实发表的原文在此。"
     with pytest.raises(ValueError):
-        PeerStudy._reviewed(raw, pack, {}, [{"creator_id": "candidate"}])
+        PeerStudy._reviewed({"candidates": [invalid]}, pack, posts, accounts)
