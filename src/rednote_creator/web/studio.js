@@ -60,19 +60,6 @@ function lines(items = []) {
   return list;
 }
 
-function group(title, entries = []) {
-  const section = node("div", "", "group");
-  section.append(node("h3", title));
-  if (!entries.length) section.append(node("p", "目前证据不足，继续积累作品。", "subtle"));
-  for (const entry of entries) {
-    const row = node("div");
-    const label = { video: "视频", image: "图文", text: "文字", unknown: "形式未知" }[entry.label] || entry.label;
-    row.append(node("span", `${label} · ${entry.count} 篇`, "chip"), evidence(entry.evidence));
-    section.append(row);
-  }
-  return section;
-}
-
 function suggestions(items = []) {
   const container = node("div");
   for (const item of items) {
@@ -81,18 +68,6 @@ function suggestions(items = []) {
     container.append(card);
   }
   return container;
-}
-
-function renderProfile(profile, guidance) {
-  const target = $("profile-content");
-  target.replaceChildren();
-  if (!profile?.post_count) {
-    target.append(node("p", "还没有自己的作品。打开小红书个人主页、向下浏览笔记，或在下方导入作品数据。", "empty"));
-    return;
-  }
-  target.append(node("p", profile.summary), node("p", `依据已采集的 ${profile.post_count} 篇作品生成，可随新作品修正。`, "subtle"));
-  target.append(group("主题与内容方向", profile.topics), group("表达方式", profile.styles), group("内容形式", profile.formats));
-  if (guidance?.length) target.append(node("h3", "接下来可以尝试", "group"), suggestions(guidance));
 }
 
 function renderAudience(report = {}, coverage = {}) {
@@ -153,9 +128,7 @@ function render(data) {
   window.dispatchEvent(new CustomEvent("rnc:state", { detail: { owner } }));
   const coverage = data.coverage || {};
   const report = data.report || {};
-  renderProfile(report.profile, report.guidance);
   renderAudience(report, coverage);
-  $("limitations").replaceChildren(lines(report.limitations));
   $("connection").textContent = "已连接本地服务";
 }
 
@@ -218,6 +191,11 @@ submit("import-form", async () => {
   try { payload = JSON.parse(await file.text()); } catch { throw new Error("文件不是有效的 JSON。"); }
   await api("/ingest", payload);
   if (await refresh()) notice("数据已导入，分析已更新。");
+});
+$("tools-toggle").addEventListener("click", (event) => {
+  const tools = $("studio-tools");
+  tools.hidden = !tools.hidden;
+  event.currentTarget.setAttribute("aria-expanded", String(!tools.hidden));
 });
 $("refresh").addEventListener("click", () => { notice(""); void refresh(); });
 // Poll only while this workspace is visible. This also picks up newly viewed

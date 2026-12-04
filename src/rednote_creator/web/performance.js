@@ -94,22 +94,6 @@ function link(post) {
   if (url) { element.href = url; element.target = '_blank'; element.rel = 'noopener noreferrer'; }
   return element;
 }
-function renderAdvice(entries, target) {
-  target.replaceChildren();
-  if (!items(entries).length) { target.append(node('p', '当前证据不足，先保存后台数据并补足同龄观察窗口。', 'empty')); return; }
-  for (const item of entries) {
-    const card = node('article', '', 'suggestion');
-    card.append(node('span', ({ publish: '发稿建议', revise: '改稿建议', collect: '补充证据' })[item.kind] || '复盘建议', 'label'), node('h3', item.title), node('p', item.reason), node('p', item.action));
-    if (item.validation) card.append(node('p', `如何验证：${item.validation}`, 'subtle'));
-    for (const evidence of items(item.evidence)) {
-      const row = node('div', '', 'performance-evidence'); row.append(link(evidence));
-      const metrics = Object.entries(evidence.metrics || {}).map(([key, value]) => `${METRICS[key]?.[0] || key} ${metricValue(key, value?.value ?? value)}`);
-      row.append(node('small', `${metrics.join(' · ')}${evidence.as_of ? ` · 截至 ${timeLabel(evidence.as_of)}` : ''}`));
-      card.append(row);
-    }
-    target.append(card);
-  }
-}
 function conversionCell(result) {
   const cell = node('td'); cell.append(node('strong', conversionValue(result)), node('small', conversionBasis(result)));
   return cell;
@@ -419,9 +403,6 @@ function renderPeerComparison() {
     target.append(card);
   }
   target.append(node('p', '公开互动受到稿龄、样本覆盖和推荐流量影响，不代表账号完整表现，也不形成质量排名。', 'subtle'));
-  const limitations = node('details', '', 'group'); limitations.append(node('summary', '公开数据覆盖与观察口径'));
-  for (const limitation of items(comparison.limitations)) limitations.append(node('p', limitation, 'subtle'));
-  target.append(limitations);
 }
 function peerNoteLink(post) {
   const url = publicXhsUrl(post.url);
@@ -452,10 +433,7 @@ function render(data) {
   if (posts.some((post) => post.note_id === selected)) $('performance-post-select').value = selected;
   if (!posts.length) { const option = node('option', '等待后台数据'); option.value = ''; $('performance-post-select').append(option); }
   $('performance-summary').textContent = coverageLabel(posts); renderPeriodControls();
-  if (!editingTopic) renderPost(); renderComparison(); renderTopics(); renderAccount(); renderPeerComparison(); renderAdvice(data.advice, $('performance-advice'));
-  $('performance-limitations').replaceChildren(...items(data.limitations).map((text) => node('p', text, 'subtle')));
-  if (data.comparison?.basis) $('performance-limitations').prepend(node('p', data.comparison.basis, 'subtle'));
-  if (data.milestone_basis) $('performance-limitations').prepend(node('p', typeof data.milestone_basis === 'string' ? data.milestone_basis : '第 1、3、7 天按指标实际截止时间匹配，采集时间不代替统计时间。', 'subtle'));
+  if (!editingTopic) renderPost(); renderComparison(); renderTopics(); renderAccount(); renderPeerComparison();
 }
 async function refresh(force = false) {
   if (!owner || loading || writing || (!force && Date.now() - lastLoaded < 15000)) return;

@@ -352,11 +352,11 @@ async function main() {
     await page.goto("http://rnc-test.local/");
     await page.getByText("连接你的小红书账号", { exact: true }).waitFor();
     assert.equal(await page.locator("#creator-positioning-discover").isDisabled(), true);
-    assert.equal(await page.locator("#data-debug").evaluate((element) => element.open), false);
+    assert.equal(await page.locator("#studio-tools").isVisible(), false);
     assert.equal(await page.locator("#creator-positioning").isVisible(), true);
     assert.equal(await page.locator("#sample-controls").evaluate((element) => element.open), false);
     assert.deepEqual(await page.locator("main > section.panel").evaluateAll((elements) => elements.map((element) => element.id)), ["account", "model-settings", "similar-creators", "recent-revisions", "performance"]);
-    await page.locator("#data-debug > summary").click();
+    await page.getByRole("button", { name: "工具", exact: true }).click();
     assert.equal(await page.locator("#task-details, #task-list, #creator-positioning-queries").count(), 0);
     fixture = state;
     await page.getByRole("button", { name: "刷新数据" }).click();
@@ -424,7 +424,6 @@ async function main() {
     assert.match(await page.locator("#performance-topic-content").textContent(), /无该时点记录/);
     await page.locator("#performance-tab-account").click();
     assert.match(await page.locator("#performance-account-content").textContent(), /不等于账号净增/);
-    assert.match(await page.locator("#performance-advice").textContent(), /如何验证：比较第 7 天/);
     await page.locator("#performance-tab-peers").click();
     assert.equal(await page.locator('#performance-period-form').isVisible(), false);
     assert.match(await page.locator("#performance-peer-content").textContent(), /公开同定位测试.*公开点赞累计.*未采集/);
@@ -473,7 +472,9 @@ async function main() {
     assert.match(await page.locator("#peer-content").textContent(), /模型选中的账号.*个人记录的表达方式/);
     assert.equal(await page.locator("#peer-content img").count(), 0);
     assert.doesNotMatch(await page.locator("#similar-creators").textContent(), /规则初筛|采集任务明细|login_required/);
+    await setDetails("#audience");
     await page.getByText("查看互动账号与公开自述").click();
+    await setDetails("#draft");
     assert.equal(await page.locator("#audience-content img").count(), 0);
     await page.locator("#draft-title").fill("如何用 AI 处理重复工作");
     await page.locator("#draft-body").fill("先选择实际案例，再演示具体步骤。");
@@ -560,7 +561,7 @@ async function main() {
     assert.equal(await page.locator("#draft-body").inputValue(), "先选择实际案例，再演示具体步骤。");
 
     // Saving once enables server automation; reads never dispatch a paid run.
-    await page.locator("#data-debug").evaluate((element) => { element.open = false; });
+    await page.locator("#tools-toggle").click();
     await page.locator("#sample-controls > summary").click();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
     await page.locator("#research-refresh").click();
@@ -581,7 +582,8 @@ async function main() {
     assert.equal(await page.locator("#model-name").inputValue(), "");
     assert.equal(await page.locator("#model-key").isDisabled(), true);
     assert.equal(await page.locator("#model-settings").evaluate((element) => element.tagName), "SECTION");
-    assert.equal(await page.locator("#performance-advice-details").evaluate((element) => element.open), false);
+    assert.equal(await page.locator("#tools-toggle").getAttribute("aria-expanded"), "false");
+    assert.doesNotMatch((await page.locator("summary").allTextContents()).join(" "), /公开数据覆盖与观察口径|最近两篇的统计线索|数据设置与采集状态|数据时间与比较口径|资料与调试|数据补充与分析范围/);
     assert.ok(await page.evaluate(() => document.getElementById("model-settings").compareDocumentPosition(document.getElementById("research")) & Node.DOCUMENT_POSITION_FOLLOWING));
     assert.ok(await page.evaluate(() => document.getElementById("research").compareDocumentPosition(document.getElementById("performance")) & Node.DOCUMENT_POSITION_FOLLOWING));
     await page.locator("#model-save").click();
