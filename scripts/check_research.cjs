@@ -94,6 +94,7 @@ const assert = require("node:assert/strict");
   const sectionIds = [...html.matchAll(/^    <section class="panel" id="([^"]+)"/gm)].map((match) => match[1]);
   assert.deepEqual(sectionIds.slice(0, 5), ["account", "model-settings", "similar-creators", "recent-revisions", "performance"]);
   assert.equal(ids.filter((id) => id === "creator-positioning").length, 1);
+  assert.doesNotMatch(html, /id="creator-positioning-(note|facets|publication|generated)"/);
   assert.equal(ids.includes("discover"), false);
   const element = (tag = "div", text = "") => ({
     tag, children: [], _text: String(text ?? ""), disabled: false,
@@ -115,7 +116,6 @@ const assert = require("node:assert/strict");
   renderCore(null, { message: "需要补正文" });
   assert.equal(positioningContext.$("creator-positioning-status").textContent, "尚未生成定位");
   assert.equal(positioningContext.$("creator-positioning-discover").disabled, true);
-  assert.match(positioningContext.$("creator-positioning-note").textContent, /需要补正文/);
   const core = {
     status: "outdated", positioning: { summary: "历史日记定位", identity: "个人创作者" },
     publication: { post_count: 1, known_date_count: 0, unknown_date_count: 1 },
@@ -124,18 +124,11 @@ const assert = require("node:assert/strict");
   };
   renderCore(core, { ready: false, sample: [{ published_at: "2026-11-25T08:00:00Z" }] });
   assert.equal(positioningContext.$("creator-positioning-summary").textContent, "历史日记定位");
-  assert.match(positioningContext.$("creator-positioning-facets").textContent, /旧报告未提供/);
   assert.match(positioningContext.$("creator-positioning-evidence-content").textContent, /发稿时间：日期未知/);
-  assert.doesNotMatch(positioningContext.$("creator-positioning-publication").textContent, /11[\/-]25/);
-  core.status = "ready"; core.positioning.expression_style = "第一人称日记";
-  core.publication.earliest_published_at = "2026-11-01T08:00:00Z";
-  core.publication.latest_published_at = "2026-11-25T08:00:00Z";
+  core.status = "ready";
   core.discovery = { status: "ready", queries: [{ keyword: "工程师日记", reason: "匹配表达方式" }] };
   renderCore(core);
   assert.equal(positioningContext.$("creator-positioning-discover").disabled, false);
-  assert.match(positioningContext.$("creator-positioning-facets").textContent, /表达方式第一人称日记/);
-  assert.match(positioningContext.$("creator-positioning-generated").textContent, /报告生成时间：2026\/12\/2/);
-  assert.match(positioningContext.$("creator-positioning-publication").textContent, /最新发稿时间：2026\/11\/25/);
   renderCore(core, { peer_study: { status: "complete", candidates: [{ rank: 1, display_name: "模型同行", reason: "第一人称记录", sources: [] }] } });
   assert.match(positioningContext.$("peer-content").textContent, /模型同行.*第一人称记录/);
   assert.equal(ids.includes("task-details"), false);

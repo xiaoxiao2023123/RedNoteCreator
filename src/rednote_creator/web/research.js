@@ -64,22 +64,9 @@ function publicationTime(value) {
 function renderCorePositioning(core, data = {}) {
   const status = core?.status || "missing";
   const positioning = core?.positioning || {};
-  const publication = core?.publication || {};
   const sources = rows(core?.sources);
   $("creator-positioning-status").textContent = ({ ready: "当前定位", outdated: "历史定位 · 待更新", missing: "尚未生成定位" })[status] || "定位状态待核实";
   $("creator-positioning-summary").textContent = positioning.summary || (data.ready ? "正文已准备，可以生成你的核心定位。" : "还没有可用的模型定位，需要先补齐自己的作品正文。");
-  $("creator-positioning-note").textContent = status === "outdated"
-    ? `以下保留此前模型对你作品的理解，尚未分析当前新增样本，不能当作最新定位。${data.ready ? "可在模型设置中点击重新分析。" : "当前还需补读，进度见模型设置中的定位样本。"}`
-    : status === "ready" ? "这份定位来自已读作品正文，是对已采集样本的综合理解，不代表全部历史。"
-      : data.message || "完成模型配置和正文准备后生成定位，再据此寻找相似创作者。";
-  const facets = $("creator-positioning-facets"); facets.replaceChildren();
-  for (const [key, title] of [["identity", "创作者身份"], ["mainline", "内容主线"], ["expression_style", "表达方式"], ["readers", "主要服务谁"], ["distinctive_value", "独特价值"]]) {
-    const item = node("div"); item.append(node("dt", title), node("dd", positioning[key] || (status === "outdated" ? "旧报告未提供，更新后补充" : "等待正文分析"))); facets.append(item);
-  }
-  const published = $("creator-positioning-publication"); published.replaceChildren();
-  const dateRange = publication.earliest_published_at && publication.latest_published_at ? `${publicationTime(publication.earliest_published_at)} — ${publicationTime(publication.latest_published_at)}` : "尚未取得可靠日期";
-  published.append(labeled("定位样本发稿范围", dateRange), labeled("最新发稿时间", publicationTime(publication.latest_published_at)), node("p", `${publication.scope || "定位证据作品"} · ${publication.known_date_count || 0} / ${publication.post_count ?? sources.length} 篇日期已知${publication.unknown_date_count ? `，${publication.unknown_date_count} 篇未知` : ""}。日期按北京时间显示；未知日期不从标题猜测。`, "subtle"));
-  $("creator-positioning-generated").textContent = `报告生成时间：${core?.generated_at ? publicationTime(core.generated_at) : status === "missing" ? "尚未生成" : "未提供"}${core?.model ? ` · 模型：${modelLabel(core.model)}` : ""}。生成时间与发稿时间是两回事。`;
   $("creator-positioning-evidence-title").textContent = `定位依据：${sources.length} 篇作品与每篇发稿时间`;
   const evidence = $("creator-positioning-evidence-content"); evidence.replaceChildren();
   for (const source of sources) {

@@ -659,9 +659,6 @@ async function main() {
     await page.getByText("旧版报告，需要重新生成", { exact: true }).waitFor();
     assert.equal(await page.locator(".research-positioning").count(), 1);
     assert.equal(await page.locator("#creator-positioning-summary").textContent(), "历史定位：过去的个人实践记录");
-    assert.match(await page.locator("#creator-positioning-note").textContent(), /历史|此前模型/);
-    assert.match(await page.locator("#creator-positioning-facets").textContent(), /旧报告未提供/);
-    assert.match(await page.locator("#creator-positioning-publication").textContent(), /定位样本发稿范围：尚未取得可靠日期.*最新发稿时间：日期未知/);
     assert.equal(await page.locator("#creator-positioning-discover").isDisabled(), true);
     assert.equal(await page.locator(".research-revision").count(), 0);
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
@@ -693,11 +690,9 @@ async function main() {
     assert.match(await page.locator(".research-revision").first().textContent(), /为什么改.*同行怎么做.*这样做的优势.*预期收益.*如何验证/);
     assert.ok(await page.evaluate(() => document.querySelector(".research-positioning").compareDocumentPosition(document.querySelector(".research-peers")) & Node.DOCUMENT_POSITION_FOLLOWING));
     assert.equal(await page.locator("#account .research-positioning").count(), 1);
+    assert.doesNotMatch(await page.locator("#creator-positioning").textContent(), /创作者身份|内容主线|主要服务谁|定位样本发稿范围|报告生成时间/);
     assert.equal(await page.locator("#similar-creators .research-peers").count(), 0);
     assert.equal(await page.locator("#recent-revisions .research-revision").count(), 2);
-    assert.match(await page.locator("#creator-positioning-facets").textContent(), /表达方式第一人称日记/);
-    assert.match(await page.locator("#creator-positioning-publication").textContent(), /2026\/10\/1.*2026\/11\/25.*最新发稿时间.*2026\/11\/25.*6 \/ 7 篇日期已知，1 篇未知/);
-    assert.match(await page.locator("#creator-positioning-generated").textContent(), /报告生成时间：2026\/12\/2/);
     assert.match(await page.locator("#creator-positioning-evidence-content").textContent(), /发稿时间：日期未知/);
     assert.equal(await page.locator("#creator-positioning-queries").count(), 0);
     await discoverByPositioning();
