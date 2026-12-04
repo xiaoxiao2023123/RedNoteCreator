@@ -152,9 +152,6 @@ function render(data) {
   displayedOwnerId = ownerId;
   window.dispatchEvent(new CustomEvent("rnc:state", { detail: { owner } }));
   const coverage = data.coverage || {};
-  $("coverage").replaceChildren(...[["own_posts", "自己的作品"], ["peers", "已采集其他博主"], ["peer_posts", "其他博主作品"], ["interactions", "可见互动记录"]].map(([key, title]) => {
-    const item = node("div", "", "metric"); item.append(node("strong", coverage[key] || 0), node("span", title)); return item;
-  }));
   const report = data.report || {};
   renderProfile(report.profile, report.guidance);
   renderAudience(report, coverage);

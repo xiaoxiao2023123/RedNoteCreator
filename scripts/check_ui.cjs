@@ -478,7 +478,8 @@ async function main() {
     await page.getByText("补充一个失败场景").waitFor();
     assert.ok(writes.includes("/api/creator/draft"));
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-    assert.ok(await page.locator(".intro .eyebrow").evaluate((el) => el.getBoundingClientRect().top > 75));
+    assert.equal(await page.locator("#account #coverage").count(), 0);
+    assert.ok(await page.locator(".section-nav").evaluate((el) => el.getBoundingClientRect().top >= document.querySelector(".topbar").getBoundingClientRect().bottom));
     await page.screenshot({ path: path.join(output, "desktop-test.png"), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
