@@ -16,19 +16,12 @@
 
 ## 工作台预览
 
-以下截图使用演示账号和示例稿件。
+以下是「大雨闪电」的工作台截图。点击图片可查看原图。
 
-### 创作档案
-
-看清自己主要写什么、习惯怎么写，以及定位引用了哪些稿件。
-
-![创作档案界面，展示作品采集数量、核心定位、内容主线与样本发稿日期](docs/images/creator-profile.png)
-
-### 改稿建议
-
-每篇稿件一张卡片，集中展示改哪里、为什么改和同行的写法。展开「查看本篇诊断依据」就能核对对应原句。
-
-![改稿建议卡片，展示两条修改建议及展开后的原文依据](docs/images/revision-guide.png)
+| 创作档案 | 改稿建议 |
+| --- | --- |
+| <a href="docs/images/creator-profile.png"><img src="docs/images/creator-profile.png" width="360" alt="大雨闪电的创作档案、采集数量和核心定位"></a> | <a href="docs/images/revision-guide.png"><img src="docs/images/revision-guide.png" width="360" alt="《20261102算法的周一》的修改原因、同行参考和验证方式"></a> |
+| 查看采集数量、核心定位和写作风格。 | 每篇稿件一张卡片，展示修改建议、原因和同行参考。 |
 
 ## 从账号整体看历史表现
 
