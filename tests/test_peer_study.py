@@ -58,7 +58,9 @@ def test_body_review_displays_four_but_profiles_and_metrics_follow_top_two(
                                    for author in final_order], "commentary": "额外说明"}, {}
         assert prompt == EXPLAIN_PROMPT
         assert [c["creator_id"] for c in pack["comparisons"]] == ["z"]
-        assert {n["likes"] for n in pack["comparisons"][0]["notes"]} == {2, 12, 31}
+        notes = pack["comparisons"][0]["notes"]
+        assert {n["likes"] for n in notes} == {2, 12, 31}
+        assert {n["likes"] for n in notes if n["body"]} == {12}
         return {"explanations": [{
             "creator_id": "z",
             "hypothesis": "日常记录的视角可对照，成因仍需更多证据",
@@ -119,7 +121,9 @@ def test_body_review_displays_four_but_profiles_and_metrics_follow_top_two(
             assert task["type"] == "creator" and task["creator_id"] == author
             notes = [note(author, likes=12)]
             if author == "z":
-                notes.extend(note(author, likes=value) | {"note_id": f"z-{value}"}
+                notes.extend(note(author, likes=value) | {
+                    "note_id": f"z-{value}", "body": "从列表得到的未核对摘要",
+                }
                              for value in (2, 31))
             client.post("/api/tasks/result", headers=HEADERS, json={
                 "task_id": task["id"], "status": "ok", "notes": notes,
