@@ -14,6 +14,7 @@ let dirty = false;
 let loadingGeneration = null;
 let submitting = false;
 let renderedJob = "";
+let renderedCandidates = "";
 let ownerGeneration = 0;
 let currentOwnerId;
 let currentCatalog = [];
@@ -86,9 +87,13 @@ function renderPeerStudy(core, study) {
     : study?.candidates?.length && !busy ? "更新公开表现解读" : "用模型找相似账号";
   if (!discovering) message("creator-positioning-feedback", study?.message
     || (core?.status === "ready" ? "已有搜索结果会优先用来分析。" : "先生成核心定位，再找相似账号。"), study?.status === "failed");
+  const candidates = rows(study?.candidates);
+  const key = JSON.stringify(candidates);
+  if (key === renderedCandidates) return;
+  renderedCandidates = key;
   const target = $("peer-content");
   target.replaceChildren();
-  for (const candidate of rows(study?.candidates)) {
+  for (const candidate of candidates) {
     const card = node("article", "", "research-work");
     const name = node("h3", `${candidate.rank}. ${candidate.display_name}`);
     const url = publicXhsUrl(candidate.profile_url);
@@ -101,7 +106,10 @@ function renderPeerStudy(core, study) {
       if (source.quote) row.append(node("blockquote", source.quote));
       notes.append(row);
     }
-    card.append(notes);
+    if (notes.children.length) {
+      const evidence = disclosure("代表作与原文");
+      evidence.append(notes); card.append(evidence);
+    }
     target.append(card);
   }
 }
@@ -164,18 +172,22 @@ function peerCard(peer, sources) {
 function revisionCard(revision, sources, index) {
   const card = node("article", "", "research-work research-revision");
   const source = sources.get(revision.source_id);
-  card.append(node("h4", `最近第 ${index + 1} 篇`), sourceLink(source), labeled("发稿时间", publicationTime(source?.published_at), "subtle"), node("p", revision.diagnosis));
+  card.append(node("h4", `最近第 ${index + 1} 篇`), sourceLink(source), labeled("发稿时间", publicationTime(source?.published_at), "subtle"));
+  const detail = disclosure("改稿依据与其他建议");
+  detail.append(node("p", revision.diagnosis));
   for (const [number, change] of rows(revision.changes).entries()) {
     const action = node("section", "", "research-change");
-    action.append(node("h4", `${number + 1}. ${change.action}`), labeled("为什么改", change.reason));
+    if (number === 0) card.append(node("h4", change.action), labeled("为什么改", change.reason));
+    else action.append(node("h4", `${number + 1}. ${change.action}`), labeled("为什么改", change.reason));
     const peer = change.peer_example;
     if (peer) {
       const peerSource = sources.get(peer.source_id);
       action.append(labeled("同行怎么做", `${peerSource?.creator_name || peer.creator_id}：${peer.practice}`), labeled("这样做的优势", peer.advantage), evidenceDetails([peer], sources, "查看同行原文与作品"));
     } else action.append(node("p", "同行参照：本次没有合适的同行原文依据，以下建议只依据自己的稿件。", "muted"));
     action.append(labeled("对这篇的预期收益", change.benefit), labeled("如何验证", change.validation), evidenceDetails(change.evidence, sources, "查看本篇诊断依据"));
-    card.append(action);
+    detail.append(action);
   }
+  card.append(detail);
   const draft = disclosure("展开改写参考与发布实验");
   draft.append(node("p", "以下改写为建议稿，不代表已经发生的真实经历；涉及个人经历或成果的内容，请核实并替换后使用。", "muted"));
   draft.append(node("h4", "标题备选"), list(revision.title_options), node("h4", "开头建议稿"), node("p", revision.opening, "rewrite-text"), node("h4", "内容提纲"), list(revision.outline), node("h4", "结尾建议稿"), node("p", revision.closing, "rewrite-text"));
@@ -209,9 +221,10 @@ function renderReport(report, job, currentVersion) {
   const sources = new Map(rows(report.sources).map((source) => [source.source_id, source]));
   const usage = report.usage || job.usage || {};
   const generated = report.generated_at ? new Date(report.generated_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "时间未提供";
-  output.append(node("p", `本次报告：${modelLabel(report.model || job.model || "")} · 报告生成时间：${generated}${usage.total_tokens != null ? ` · ${usage.total_tokens} tokens` : ""}`, "subtle"));
+  const limits = disclosure("报告范围与全部来源");
+  limits.append(node("p", `本次报告：${modelLabel(report.model || job.model || "")} · 报告生成时间：${generated}${usage.total_tokens != null ? ` · ${usage.total_tokens} tokens` : ""}`, "subtle"));
   const ownCount = [...sources.values()].filter((source) => source.role === "own").length;
-  output.append(node("p", `依据自己 ${ownCount} 篇、同行 ${sources.size - ownCount} 篇已采集作品的标题和可用正文；不含图片、音视频，也不代表全部历史。切换样本不会改写已有报告。`, "subtle"));
+  limits.append(node("p", `依据自己 ${ownCount} 篇、同行 ${sources.size - ownCount} 篇已采集作品的标题和可用正文；不含图片、音视频，也不代表全部历史。切换样本不会改写已有报告。`, "subtle"));
 
   const peers = block("这些同行为什么入选");
   peers.classList.add("research-peers");
@@ -231,7 +244,6 @@ function renderReport(report, job, currentVersion) {
 
   const revisions = node("div", "", "group");
   const latest = rows(report.revisions);
-  revisions.append(node("p", `已采集且发布时间可靠的最近 ${latest.length} 篇，每篇最多三条建议。`, "subtle"));
   if (!latest.length) revisions.append(node("p", "尚无可确认发布时间的最近稿件，补充正文和日期后再生成改稿建议。", "muted"));
   for (const [index, revision] of latest.entries()) revisions.append(revisionCard(revision, sources, index));
   output.append(revisions);
@@ -244,13 +256,12 @@ function renderReport(report, job, currentVersion) {
       card.append(sourceLink(sources.get(item.source_id)), labeled("核心观点", item.main_point), labeled("内容结构", item.structure), labeled("可保留", item.strength), labeled("可改进", item.weakness));
       own.append(card);
     }
-    output.append(own);
+    limits.append(own);
   }
   if (report.title_overview) {
     const overview = disclosure("本报告冻结的标题分组选样范围");
-    overview.append(node("p", "这是生成这份报告时的选样摘要，不会随当前选样变化。标题只帮助选样，定位结论以报告引用的正文为依据。", "subtle"), titleOverviewContent(report.title_overview)); output.append(overview);
+    overview.append(node("p", "这是生成这份报告时的选样摘要，不会随当前选样变化。标题只帮助选样，定位结论以报告引用的正文为依据。", "subtle"), titleOverviewContent(report.title_overview)); limits.append(overview);
   }
-  const limits = disclosure("报告范围与全部来源");
   limits.append(list(report.limitations), node("h4", `引用的 ${sources.size} 篇来源作品`));
   for (const source of sources.values()) {
     const row = node("p"); row.append(node("span", `${source.role === "own" ? "自己" : "同行"} · ${source.creator_name || ""} · `), sourceLink(source));
@@ -273,7 +284,8 @@ function renderAutomation(automation = research?.automation || settings?.automat
     return;
   }
   const labels = { off: "尚未启用首轮自动分析", waiting_account: "等待连接账号", preparing: "正在准备少量样本", waiting_evidence: "等待正文采集", waiting_model: "等待其他分析完成，之后会自动继续", dispatching: "正在提交首轮分析", running: "模型正在分析", complete: "首轮分析已完成", failed: "自动分析失败，需要手动重试" };
-  message("automation-status", `${labels[status] || "正在检查分析进度"}${automation?.message ? `：${automation.message}` : ""}`, status === "failed");
+  const label = labels[status] || "正在检查分析进度";
+  message("automation-status", status === "complete" ? "" : [label, automation?.message].filter(Boolean).join("："), status === "failed");
 }
 function updateRunButton() {
   const automation = research?.automation || settings?.automation;
@@ -284,7 +296,7 @@ function updateRunButton() {
   $("research-run").disabled = modelBusy || submitting || waitingModel || running || !research?.ready || !settings?.configured || dirty;
   $("research-run").textContent = waitingModel ? "等待其他分析完成" : running ? "模型分析进行中" : research?.job?.status === "failed" || research?.job?.report?.partial === true || automation?.status === "failed" ? "手动重试分析" : "重新分析";
   const destination = settings?.settings_saved ? modelLabel(settings.model) : "你明确选择并保存的模型服务";
-  $("research-disclosure").textContent = `首轮分析会将所选作品的标题、正文、作者信息、创作方向与历史标题分组摘要（最多 12 组代表标题及数量）发送至 ${destination}，可能产生服务商费用。刷新页面不会重复调用模型；失败后需手动重试。${dirty ? "当前编辑尚未保存。" : ""}`;
+  $("research-disclosure").textContent = `分析将作品、作者信息、创作方向和历史标题分组摘要（最多 12 组）发送至 ${destination}，可能计费。${dirty ? "当前编辑尚未保存。" : ""}`;
 }
 
 function titleOverviewContent(overview) {
@@ -337,8 +349,8 @@ function renderResearch(data) {
   if (job?.status === "running") message("research-status", `正在使用 ${modelLabel(job.model)} 阅读所选正文，完成后自动展示。请勿重复提交。`);
   else if (job?.status === "failed") message("research-status", `分析失败：${job.error || "服务未提供具体原因"}`, true);
   else if (job?.status === "complete") {
-    let status = isLegacyReport(job.report, job, data.prompt_version) ? "这份缓存报告来自旧版分析，需要手动重新生成新版。" : job.report?.partial === true ? "核心定位已生成，同行比较与改稿未通过校验，待手动重试。可以先使用已验证的核心定位寻找同行；重试可能产生模型费用，刷新不会自动重试。" : job.stale ? "当前定位样本或模型设置已更新，下方仍是上次报告，尚未分析新增样本。补读完成后可手动重新分析；选样本身不会付费调用模型。" : "深度报告已生成。结论基于引用作品，受众假设仍需实际反馈验证。";
-    if (!data.ready) status += " 当前定位正文尚未齐备，请展开‘定位样本、改稿目标与补读进度’补读所选作品。";
+    let status = isLegacyReport(job.report, job, data.prompt_version) ? "这份缓存报告来自旧版分析，需要手动重新生成新版。" : job.report?.partial === true ? "核心定位已生成，同行比较与改稿未通过校验，待手动重试。可以先使用已验证的核心定位寻找同行；重试可能产生模型费用，刷新不会自动重试。" : job.stale ? "样本或模型已更新，当前显示上次报告。" : "深度报告已生成。";
+    if (!data.ready) status += " 请先补读缺少的正文。";
     message("research-status", status);
   }
   const key = job ? `${job.id}:${job.status}:${data.prompt_version || ""}:${job.report?.prompt_version || job.prompt_version || ""}:${Boolean(job.report?.legacy_format)}:${Boolean(job.report?.partial)}` : `none:${data.automation?.status || "off"}`;
@@ -391,6 +403,7 @@ function populateModels(catalog, selected = "") {
   $("model-name").value = selected;
 }
 function renderSettings(data) {
+  if (!settings || data.settings_error) $("model-options").open = !data.configured || Boolean(data.settings_error);
   settings = data;
   const providers = rows(data.providers).length ? data.providers : DEFAULTS;
   const placeholder = node("option", "请选择模型服务"); placeholder.value = "";
@@ -403,7 +416,7 @@ function renderSettings(data) {
   dirty = false;
   syncProviderForm();
   $("model-settings-summary").textContent = selection.provider ? `${providers.find((provider) => provider.id === selection.provider)?.label || selection.provider} · ${modelLabel(selection.model)} · ${data.has_api_key ? "密钥已保存在本机" : data.configured ? "已配置本地服务" : "待填写自己的 API Key"}` : "选择模型服务与模型";
-  message("model-status", data.settings_error || (data.configured ? `已配置 ${modelLabel(data.model)}。${data.has_api_key ? "密钥保留在本机，可直接沿用；也可以修改下方选择或替换密钥。" : "本地服务无需 API Key。"}` : "选择服务、填写自己的 API Key 并明确选择模型后保存。刷新模型列表不会保存配置或发送作品。"), Boolean(data.settings_error));
+  message("model-status", data.settings_error || "", Boolean(data.settings_error));
   renderAutomation(data.automation);
   updateRunButton();
 }

@@ -105,6 +105,7 @@ const assert = require("node:assert/strict");
   });
   const positioningElements = new Map();
   const positioningContext = {
+    renderedCandidates: "", disclosure: (label) => element("details", label),
     $: (id) => { if (!positioningElements.has(id)) positioningElements.set(id, element()); return positioningElements.get(id); },
     rows: (items) => Array.isArray(items) ? items : [], node: element,
     labeled: (label, value) => element("p", `${label}：${value}`),

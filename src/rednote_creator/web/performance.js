@@ -45,11 +45,12 @@ function renderPeriodControls() {
     const label = node('label', '已保存账号周期'); const select = node('select'); select.id = 'performance-account-history';
     select.addEventListener('change', () => { if (select.value) { const [start, end] = select.value.split('/'); loadPeriod({ start, end }); } });
     label.append(select); form.append(label);
-    form.append(node('p', '默认展示全部历史作品与最新已保存的账号统计周期。应用日期后，作品按发稿日期筛选，账号只展示完全对应的已保存统计周期。', 'subtle'));
+    form.append(node('p', '作品按发稿日期筛选，账号指标按后台周期展示。', 'subtle'));
     form.addEventListener('submit', (event) => { event.preventDefault(); loadPeriod({ start: $('performance-period-start').value, end: $('performance-period-end').value }); });
-    $('performance-summary').after(form);
+    $('performance-period-options').append(form);
   }
-  form.hidden = !$('performance-peers').hidden;
+  $('performance-period-options').hidden = !$('performance-peers').hidden;
+  $('performance-period-options').querySelector('summary').textContent = periodRange ? `筛选日期 · ${periodRange.start} 至 ${periodRange.end}` : '筛选日期';
   const analysis = report?.period_analysis;
   if (!periodDirty) {
     $('performance-period-start').value = analysis?.period?.start || '';
@@ -289,7 +290,7 @@ function renderAccount() {
   const accountPeriod = analysis?.account_period || analysis?.period;
   const priorPeriod = analysis?.account_previous_period || analysis?.previous_period;
   if (accountPeriod?.start) target.append(node('p', `账号统计期间 ${accountPeriod.start} 至 ${accountPeriod.end} · 上一等长周期 ${priorPeriod?.start || '未提供'} 至 ${priorPeriod?.end || '未提供'}`, 'subtle'));
-  if (!current) target.append(node('p', '尚未保存与所选时段完全对应的账号后台汇总。可以选择已保存周期，或查看下方这个时段发布作品的表现。稿件累计值不会代替账号周期数据。', 'empty'));
+  if (!current) target.append(node('p', '当前时段缺少账号汇总，可切换已保存周期。', 'empty'));
   else {
     const { wrap, body } = table(['账号指标', '本期平台汇总', '上一等长周期', '周期差值']);
     const metrics = actual.metrics || Object.fromEntries(Object.entries(current.metrics || {}).map(([key, value]) => [key, { current: value }]));
@@ -298,7 +299,7 @@ function renderAccount() {
       if (metric.relative_change != null) delta.append(node('small', `较上期 ${metric.relative_change > 0 ? '+' : ''}${metricValue('cover_ctr', metric.relative_change)}`));
       row.append(node('th', METRICS[key]?.[0] || key), metricCell(key, metric.current), metricCell(key, metric.previous, '尚未保存'), delta); body.append(row);
     }
-    target.append(wrap, node('p', `本期采集 ${timeLabel(current.observed_at)}。${previous ? `上期采集 ${timeLabel(previous.observed_at)}。` : '尚无相邻等长上一周期的完整记录。'}这里使用平台直接给出的周期值，不相加重叠的滚动周期。`, 'subtle'));
+    target.append(wrap, node('p', `本期采集 ${timeLabel(current.observed_at)}。${previous ? `上期采集 ${timeLabel(previous.observed_at)}。` : '尚无相邻等长上一周期的完整记录。'}`, 'subtle'));
   }
   const selected = selectedReport(); const account = selected?.comparison?.account || {};
   const publications = analysis?.publications;
@@ -310,7 +311,7 @@ function renderAccount() {
     const total = account.totals?.[key]; const metric = node('div', '', 'metric');
     metric.append(node('strong', metricValue(key, total?.value)), node('span', `作品累计${METRICS[key][0]}`), node('small', totalBasis(total))); overview.append(metric);
   }
-  target.append(overview, node('p', '数值是这些作品各自最新累计值，不是账号统计期间内发生的流量或互动。归因关注合计不等于账号净增。主题页可看各类内容的贡献，稿件页可横向比较作品。', 'subtle'));
+  target.append(overview, node('p', '按每篇最新记录累计。归因关注不等于账号净增。', 'subtle'));
   const all = report?.comparison?.account;
   const historic = node('details', '', 'group'); historic.append(node('summary', `全部已保存稿件的累计总和与观察证据（${all?.post_count ?? officialAccount.observed_post_count ?? 0} 篇）`));
   const totals = all?.totals || officialAccount.post_totals || {};
@@ -318,7 +319,7 @@ function renderAccount() {
   for (const [key, total] of Object.entries(totals)) { const row = node('tr'); row.append(node('th', METRICS[key]?.[0] || key), node('td', metricValue(key, total.value)), node('td', totalBasis(total))); body.append(row); }
   historic.append(wrap, node('p', `排除 ${all?.private_posts_excluded ?? officialAccount.private_posts_excluded ?? 0} 篇私密作品。稿龄和截止时间不齐，累计总和不等于所选时段指标。`, 'subtle'));
   const observed = node('details', '', 'group'); observed.append(node('summary', '辅助证据：已保存作品的前后观察'), renderChange(all?.change, '可核对的作品计数变化'));
-  historic.append(observed); target.append(historic, node('p', '账号整体人均观看时长不平均各篇时长；没有匹配分母、统计期间和跨稿去重口径时保持未知。', 'subtle'));
+  historic.append(observed); target.append(historic);
 }
 function publicMetricCell(metric) {
   const cell = node('td', metricValue('likes', metric?.total));
@@ -353,7 +354,7 @@ function renderPeerComparison() {
     target.append(node('p', '选出相似账号后，可以分析前两位的最近稿件。', 'empty'), link);
   }
   for (const peer of confirmed) {
-    const card = node('article', '', 'research-work'); card.append(node('h3', `${peer.rank ? `${peer.rank}. ` : ''}${peer.display_name || peer.creator_id}`), node('p', peer.reason));
+    const card = node('article', '', 'research-work'); card.append(node('h3', `${peer.rank ? `${peer.rank}. ` : ''}${peer.display_name || peer.creator_id}`));
     const names = { own: '自己', peer: peer.display_name || '同行' };
     if (peer.explanation?.content_comparison) {
       card.append(node('h4', '内容差异与可借鉴的写法'), node('p', peer.explanation.content_comparison));
@@ -472,8 +473,7 @@ function changeView(view) {
     const selected = button.dataset.view === view; button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
     $(`performance-${button.dataset.view}`).hidden = !selected;
   }
-  const form = $('performance-period-form');
-  if (form) form.hidden = view === 'peers';
+  $('performance-period-options').hidden = view === 'peers';
 }
 function followPeerAnchor() {
   if (window.location.hash !== '#performance-peers') return;

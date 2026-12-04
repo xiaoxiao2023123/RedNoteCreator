@@ -439,6 +439,7 @@ select { display:block; width:100%; min-width:0; border:1px solid #d4dfd4; borde
 }
 #research-report details>summary { font-size:13px; }
 @media(max-width:760px) { .research-work { padding:14px; } }
+.automation-status:empty, #model-status:empty { display:none; }
 .automation-status { margin:20px 0; padding:14px 16px; background:var(--soft); border:1px solid var(--line); border-radius:10px; font-size:14px; }
 #data-debug>.columns { margin-top:20px; }
 #data-debug>.panel { box-shadow:none; }

@@ -375,12 +375,14 @@ async function main() {
     await page.locator("#performance-tab-posts").click();
     assert.equal(await page.locator("#performance-post-detail").evaluate((element) => element.open), false);
     assert.equal(await page.locator("#performance-comparison-content tbody tr").count(), 2);
+    assert.equal(await page.locator('#performance-period-form').isVisible(), false);
+    await page.locator('#performance-period-options > summary').click();
     await page.locator('#performance-period-start').fill('2026-11-25');
     await page.locator('#performance-period-end').fill('2026-11-25');
     const appliedPeriod = page.waitForResponse((r) => r.url().includes('period_start=2026-11-25'));
     await page.getByRole('button', { name: '应用时段', exact: true }).click(); await appliedPeriod;
     await page.waitForFunction(() => document.querySelectorAll('#performance-comparison-content tbody tr').length === 1);
-    assert.match(await page.locator('#performance-account-content').textContent(), /尚未保存与所选时段完全对应/);
+    assert.match(await page.locator('#performance-account-content').textContent(), /当前时段缺少账号汇总/);
     const allHistory = page.waitForResponse((r) => r.url().endsWith('/api/creator/performance'));
     await page.locator('#performance-all-history').click(); await allHistory;
     await page.waitForFunction(() => document.querySelectorAll('#performance-comparison-content tbody tr').length === 2);
@@ -669,7 +671,7 @@ async function main() {
     researchFixture.automation = { status: "complete", message: "首轮报告完成" };
     await page.locator("#research-refresh").click();
     await page.getByText("深度测试：具体任务里的工具实测", { exact: true }).waitFor();
-    assert.match(await page.locator("#research-status").textContent(), /尚未分析新增样本.*选样本身不会付费/);
+    assert.match(await page.locator("#research-status").textContent(), /样本或模型已更新.*上次报告/);
     assert.match(await page.locator("#research-report").textContent(), /受众假设，需用实际浏览和互动反馈验证/);
     assert.match(await page.locator("#research-report").textContent(), /建议稿，不代表已经发生的真实经历/);
     assert.match(await page.locator("#research-report").textContent(), /本报告冻结的标题分组选样范围.*本次选中 5 篇/);
@@ -700,7 +702,8 @@ async function main() {
     await discoverByPositioning();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 0);
     assert.equal(await page.locator("#creator-positioning img, #creator-positioning-queries img").count(), 0);
-    await page.locator(".research-revision > details > summary").first().click();
+    assert.equal(await page.locator(".research-revision .research-change").first().isVisible(), false);
+    await page.locator(".research-revision").first().getByText("展开改写参考与发布实验").click();
     assert.equal(await page.getByRole("heading", { name: "开头建议稿", exact: true }).count(), 1);
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
@@ -751,9 +754,11 @@ async function main() {
     await page.getByText("模型分析进行中", { exact: true }).waitFor();
     assert.equal(writes.filter((url) => url.endsWith("/research-run")).length, 1);
 
-    // Existing personal settings remain explicit and visible after a reload.
+    // A configured model stays visible; its fields open on demand.
     await page.reload();
     await page.locator("#model-settings-summary").filter({ hasText: "密钥已保存在本机" }).waitFor();
+    assert.equal(await page.locator("#model-form").isVisible(), false);
+    await page.locator("#model-options > summary").click();
     assert.equal(await page.locator("#model-form").isVisible(), true);
     assert.equal(await page.locator("#model-provider").inputValue(), "deepseek");
     assert.equal(await page.locator("#model-name").inputValue(), "deepseek-flash");
