@@ -714,7 +714,7 @@ def test_new_positioning_plan_can_search_after_old_daily_limits(service: Creator
     assert count.fetchone()[0] == 21
 
 
-def test_same_day_manual_search_repeats_terminal_jobs_but_not_pending_or_automatic(
+def test_manual_search_can_repeat_terminal_jobs_but_automatic_ingest_reuses_them(
     service: CreatorService,
 ) -> None:
     setup(service)
@@ -740,6 +740,12 @@ def test_same_day_manual_search_repeats_terminal_jobs_but_not_pending_or_automat
     receipt = next(task for task in service.state()["tasks"] if task["id"] == first_ids[0])
     assert receipt["result_count"] == 1
     assert receipt["keyword"] == search_task["keyword"]
+    assert service.discover()["search_task_ids"] == []
+    service.db.conn.execute(
+        "UPDATE creator_collection SET queued_at='2000-01-01T00:00:00Z' WHERE task_id=?",
+        (first_ids[0],),
+    )
+    service.db.conn.commit()
     assert service.discover()["search_task_ids"] == []
     repeated = service.discover(manual=True)["search_task_ids"]
     assert len(repeated) == 1 and repeated != first_ids

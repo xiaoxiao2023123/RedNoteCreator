@@ -152,8 +152,10 @@ class ResearchService:
         core = build_core_positioning(self.creator)
         study = current_study(self.creator, core)
         if study.get("candidates"):
-            return {item["creator_id"]: peers[item["creator_id"]] for item in study["candidates"]
-                    if item["creator_id"] in peers}
+            return {
+                item["creator_id"]: peers[item["creator_id"]] for item in study["candidates"][:2]
+                if item["creator_id"] in peers
+            }
         if core["status"] == "ready":
             return peers
         # Bootstrap our own positioning without fetching or waiting on historical candidates.

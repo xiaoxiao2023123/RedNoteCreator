@@ -272,9 +272,11 @@ async function main() {
           references: [post], limitations: [],
         };
         if (url.pathname.endsWith("/peer-study")) {
-          researchFixture.peer_study = { status: "complete", message: "模型已完成候选分析", candidates: [{
-            creator_id: "model-peer", rank: 1, display_name: "模型选中的账号", reason: "个人记录的表达方式 <img src=x>", sources: [post],
-          }] };
+          const candidates = [1, 2, 3, 4].map((rank) => ({
+            creator_id: `model-peer-${rank}`, rank, display_name: "模型选中的账号", reason: "个人记录的表达方式 <img src=x>",
+            sources: [{ ...post, quote: "这段是模型核对过的正文" }],
+          }));
+          researchFixture.peer_study = { status: "complete", message: "模型已完成候选分析", candidates };
           body = { message: researchFixture.peer_study.message };
         }
         if (url.pathname.endsWith("/model-settings")) {
@@ -439,6 +441,8 @@ async function main() {
     await page.waitForFunction(() => !document.getElementById("creator-positioning-discover").disabled);
     await setDetails("#sample-controls", false);
     await discoverByPositioning();
+    assert.equal(await page.locator("#peer-content article").count(), 4);
+    assert.equal(await page.locator("#peer-content blockquote").count(), 4);
     assert.match(await page.locator("#peer-content").textContent(), /模型选中的账号.*个人记录的表达方式/);
     assert.equal(await page.locator("#peer-content img").count(), 0);
     assert.doesNotMatch(await page.locator("#similar-creators").textContent(), /规则初筛|采集任务明细|login_required/);

@@ -91,10 +91,11 @@ function renderCorePositioning(core, data = {}) {
   renderPeerStudy(core, data.peer_study);
 }
 function renderPeerStudy(core, study) {
-  const busy = ["searching", "ranking", "collecting", "explaining"].includes(study?.status);
+  const busy = ["searching", "ranking", "reading", "reviewing", "collecting", "explaining"].includes(study?.status);
   const button = $("creator-positioning-discover");
   button.disabled = discovering || busy || core?.status !== "ready" || core.discovery?.status !== "ready";
   button.textContent = study?.status === "complete" ? "重新搜索并分析"
+    : study?.status === "needs_review" ? "补读正文并复核"
     : study?.candidates?.length && !busy ? "更新公开表现解读" : "用模型找相似账号";
   if (!discovering) message("creator-positioning-feedback", study?.message
     || (core?.status === "ready" ? "已有搜索结果会优先用来分析。" : "先生成核心定位，再找相似账号。"), study?.status === "failed");
@@ -107,7 +108,12 @@ function renderPeerStudy(core, study) {
     if (url) { const link = node("a", name.textContent); link.href = url; link.target = "_blank"; link.rel = "noopener noreferrer"; name.replaceChildren(link); }
     card.append(name, node("p", candidate.reason));
     const notes = node("ul", "", "plain-list");
-    for (const source of rows(candidate.sources)) { const row = node("li"); row.append(sourceLink(source)); notes.append(row); }
+    for (const source of rows(candidate.sources)) {
+      const row = node("li");
+      row.append(sourceLink(source));
+      if (source.quote) row.append(node("blockquote", source.quote));
+      notes.append(row);
+    }
     card.append(notes);
     target.append(card);
   }

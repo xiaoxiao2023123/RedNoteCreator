@@ -38,7 +38,7 @@ RedNoteCreator/
 │   ├── activity.py                真实发布日期与近 30 天活跃证据
 │   ├── sampling.py                最近五篇 + 标题分组代表作，改稿另取两篇
 │   ├── positioning.py             核心定位、冻结发稿时间、来源有效性与同行检索计划
-│   ├── peer_study.py              模型选择前两位、公开主页采集和表现差异解读
+│   ├── peer_study.py              模型候选召回、正文复核和前两位公开表现解读
 │   ├── llm.py                     个人模型设置、连接和模型请求
 │   ├── automation.py              保存配置后的自动首轮状态机
 │   ├── research.py                证据包、正文补读、异步报告与缓存

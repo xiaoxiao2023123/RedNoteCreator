@@ -584,7 +584,7 @@ class CreatorService:
                     search_pending += int(is_search)
                     continue
                 repeat = manual and (is_search or old["status"] == "failed")
-                if old["queued_at"][:10] == today and not repeat:
+                if not repeat and (is_search or old["queued_at"][:10] == today):
                     continue
             if not is_search and own_spent >= 1:
                 budget_exhausted = True
